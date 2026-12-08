@@ -422,7 +422,7 @@ Object.__index = function(handle, key)
         or key == "tooltip" or key == "spawning" or key == "resting" or key == "script_state"
         or key == "held_by_color" or key == "drag_selectable" or key == "hide_when_face_down"
         or key == "is_face_down" or key == "use_gravity" or key == "use_snap_points"
-        or key == "max_typed_number" or key == "UI" or key == "value" then
+        or key == "max_typed_number" or key == "UI" or key == "value" or key == "memo" then
         return obj[key]
     end
     if key == "Book" then

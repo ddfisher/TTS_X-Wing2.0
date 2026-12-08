@@ -6,6 +6,7 @@ local Loader = require("Test.Offline.Loader")
 local MODULES = {
     "Game.HotAC.Mission.MissionSetup",
     "Game.HotAC.Mission.MissionPlan",
+    "Game.HotAC.Mission.MissionDraws",
     "Game.HotAC.Mission.Squads",
     "Game.HotAC.Mission.ObstacleLayout",
     "Game.HotAC.Mission.Geometry",

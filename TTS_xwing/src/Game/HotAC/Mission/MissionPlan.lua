@@ -9,6 +9,7 @@ local Geometry = require("Game.HotAC.Mission.Geometry")
 local Random = require("Game.HotAC.Mission.Random")
 local Squads = require("Game.HotAC.Mission.Squads")
 local ObstacleLayout = require("Game.HotAC.Mission.ObstacleLayout")
+local MissionDraws = require("Game.HotAC.Mission.MissionDraws")
 
 local MissionPlan = {}
 
@@ -63,7 +64,46 @@ function MissionPlan.new(data, missionId, opts)
     end
     if mission.scripted == "aces" then MissionPlan.buildAces(plan, mission, deck, opts.rebels, rng) end
     saveRng(plan, rng)
+    -- the number bags its special rules draw from
+    MissionDraws.setUp(plan, mission)
     return plan
+end
+
+--- Adds a squad a mission's rules build in play (Cloak and Dagger's Docking Port TIE Phantom): `count`
+--- ships of AI card `card`, each drawing a pilot card of its type (basic, at the Rebels' Initiative), set
+--- up at `at` ({ x, y, h, label }) rather than at a vector, due in round `arrival`. As the engine's
+--- buildImperials. Returns the squad.
+function MissionPlan.addSquad(plan, data, spec)
+    local deck = Squads.newDeck(data)
+    local rng = rngOf(plan)
+    local pilot = rng:pick(Squads.pilotsFor(deck, spec.card))
+    saveRng(plan, rng)
+    local number = 0
+    for _, s in ipairs(plan.squads) do
+        for _, ship in ipairs(s.ships) do number = math.max(number, ship.number or 0) end
+    end
+    local init, abilities = Squads.pilotFor(pilot, false, plan.rebelInit)
+    local ships = {}
+    local count = spec.count or 1
+    for i = 1, count do
+        ships[i] = {
+            name = Squads.shipName(spec.name, i, count == 1),
+            number = number + i,
+            squad = spec.name,
+            card = spec.card,
+            elite = false,
+            init = init,
+            pilot = pilot.id,
+            pilotNumber = pilot.number,
+            abilities = abilities,
+            behaviour = "attack",
+            random = false,
+            noCard = false,
+        }
+    end
+    local squad = { name = spec.name, ships = ships, arrival = spec.arrival, vectors = {}, ai = "attack", at = spec.at }
+    plan.squads[#plan.squads + 1] = squad
+    return squad
 end
 
 --- Revenge (p30): one Elite TIE Interceptor per player, each hunting a Rebel, highest Initiative first,
@@ -384,10 +424,17 @@ function MissionPlan.deploy(plan, data, name, occupied, vectorName)
     local squad = MissionPlan.squad(plan, name)
     if not squad then return nil end
     local def = squad
-    local rng = rngOf(plan)
-    vectorName = vectorName or (#def.vectors == 1 and def.vectors[1] or rng:pick(def.vectors))
-    saveRng(plan, rng)
-    local vector = MissionPlan.vector(mission, vectorName)
+    local vector = nil
+    if squad.at then
+        -- a squad the rules put down at a place of their own (a Docking Port)
+        vector = squad.at
+        vectorName = squad.at.label or "its place"
+    else
+        local rng = rngOf(plan)
+        vectorName = vectorName or (#def.vectors == 1 and def.vectors[1] or rng:pick(def.vectors))
+        saveRng(plan, rng)
+        vector = MissionPlan.vector(mission, vectorName)
+    end
     if not vector then error("Mission " .. mission.id .. " has no vector " .. tostring(vectorName)) end
     local deck = Squads.newDeck(data)
     Squads.deploy(squad.ships, vector, deck, occupied)
@@ -397,7 +444,7 @@ function MissionPlan.deploy(plan, data, name, occupied, vectorName)
         s.objective = objective
     end
     plan.deployed[name] = vectorName
-    return { name = name, vector = vectorName, ships = squad.ships }
+    return { name = name, vector = vectorName, at = squad.at ~= nil, ships = squad.ships }
 end
 
 -- Text for the players

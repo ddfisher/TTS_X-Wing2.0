@@ -18,7 +18,11 @@
 //     something at random that the Lua doesn't know about.
 //   * `scripted`: a mission whose setup script builds Imperial squads its squad tables don't have
 //     (Revenge's Aces), which the Lua builds itself; this script fails on one it doesn't know.
-// Plus the Imperial pilot deck, the AI statcards' ship types, and the obstacle outlines.
+//   * `bags`: the Mission Pack's draw bags of number tokens the mission's setup fills, for each player
+//     count 1-6 (sorted), and `draws`, the Lua's rule for what scanning and drawing does in that
+//     mission (MissionDraws.lua); this script fails on a mission with a bag the Lua doesn't know.
+// Plus the Imperial pilot deck, the AI statcards' ship types, the emplacements' stats, and the
+// obstacle outlines.
 //
 // Nothing here is edited by hand in the output: change the engine, then run this again.
 import { execFileSync } from 'node:child_process';
@@ -44,6 +48,7 @@ const { ASTEROIDS, DEBRIS } = await engine('tts-obstacles.ts');
 const { ION_CLOUDS } = await engine('ion-clouds.ts');
 const { BOARD } = await engine('geometry.ts');
 const { GRID } = await engine('areas.ts');
+const { addEmplacement } = await engine('mission-kit.ts');
 
 const require = createRequire(join(root, 'test/play/'));
 require('coffeescript/register');
@@ -62,6 +67,18 @@ const RANDOM_SETUPS: Record<string, string> = {
   'sensor-net': 'asteroid-beacons',
   'needle-haystack': 'cloud-tracking-tokens',
   'cloak-dagger': 'cloud-tracking-tokens',
+};
+
+/** Missions whose setup fills a number bag to draw from in play; the Lua's rule for each (MissionDraws.lua). */
+const DRAWS: Record<string, string> = {
+  // scan a tracking token, draw: 12 the Escape Pod (the Phantom squad comes next turn), 11 the Container
+  'needle-haystack': 'escape-pod',
+  // scan a signal token, draw: 10-12 the R&D Station once all three are out, 1-3 a Docking Port and a TIE Phantom
+  'cloak-dagger': 'rd-station',
+  // disable or destroy a holonet channel, draw: 12 is the spy's channel; the Slicer Techs scan it to secure it
+  'secure-holonet': 'holonet',
+  // scan a Prototype TIE Defender, draw: 1 is the Defector
+  defector: 'defector',
 };
 
 /** Missions whose setup script builds Imperial squads the squad tables don't have; the Lua builds these itself. */
@@ -125,7 +142,16 @@ const key = (p: Piece) => JSON.stringify(p);
 const rebels = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `Rebel ${i + 1}`, ship: 'X-Wing', init: 3, upgrades: [] }));
 
 /** The pieces every seed puts in the same place, for this many players; and whether any were left out. */
-const fixedPieces = (mission: any, players: number): { pieces: Piece[]; random: boolean; firstWave: string[]; scripted: string[] } => {
+/** The number bags a game's setup filled: { key: numbers, sorted }. */
+const bagsOf = (g: any): Record<string, number[]> => {
+  const out: Record<string, number[]> = {};
+  for (const [k, v] of Object.entries(g.data ?? {})) {
+    if (k.startsWith('bag:')) out[k.slice(4)] = (v as number[]).slice().sort((a, b) => a - b);
+  }
+  return out;
+};
+
+const fixedPieces = (mission: any, players: number): { pieces: Piece[]; random: boolean; firstWave: string[]; scripted: string[]; bags: Record<string, number[]> } => {
   const runs = SEEDS.map((seed) => newGame({ mission, rebels: rebels(players), cards, seed }));
   const lists = runs.map(piecesOf);
   const common = lists[0].filter((p) => lists.every((l) => l.some((q) => key(q) === key(p))));
@@ -135,7 +161,9 @@ const fixedPieces = (mission: any, players: number): { pieces: Piece[]; random: 
   // squads, on the board or in reserve, that the mission's squad tables don't have
   const tables = new Set(mission.squads.map((s: any) => s.name));
   const scripted = [...new Set(runs[0].ships.filter((s: any) => s.ai && !s.art && !tables.has(s.ai.squad)).map((s: any) => s.ai.squad as string))];
-  return { pieces: common, random, firstWave, scripted };
+  const bags = bagsOf(runs[0]);
+  if (runs.some((g) => key(bagsOf(g)) !== key(bags))) throw new Error(`${mission.id} (${players} players): its number bags differ from game to game`);
+  return { pieces: common, random, firstWave, scripted, bags };
 };
 
 // The export
@@ -153,10 +181,12 @@ const missionOut = (m: any) => {
   const card = MISSION_CARDS.find((c: any) => c.id === m.id);
   const arc = MISSION_ARCS.find((a: any) => a.missions.some((x: any) => x.id === m.id));
   const pieces: Record<number, Piece[]> = {};
+  const bags: Record<number, Record<string, number[]>> = {};
   let random = false;
   for (let players = 1; players <= 6; players++) {
     const r = fixedPieces(m, players);
     pieces[players] = r.pieces;
+    if (Object.keys(r.bags).length) bags[players] = r.bags;
     random ||= r.random;
     // the engine's setup puts the 'setup' squads on the board and nothing else: the Lua does the same
     const expected = m.squads.filter((s: any) => s.arrival === 'setup').map((s: any) => s.name);
@@ -169,6 +199,9 @@ const missionOut = (m: any) => {
     if (r.scripted.length && !SCRIPTED_SQUADS[m.id]) throw new Error(`${m.id} (${players} players): the setup script builds ${r.scripted.join(', ')}, and the Lua has no rule for them (SCRIPTED_SQUADS)`);
   }
   if (random && !RANDOM_SETUPS[m.id]) throw new Error(`${m.id}: its setup places pieces at random, and the Lua has no rule for them (RANDOM_SETUPS)`);
+  const hasBags = Object.keys(bags).length > 0;
+  if (hasBags && !DRAWS[m.id]) throw new Error(`${m.id}: its setup fills a number bag, and the Lua has no rule for drawing from it (DRAWS)`);
+  if (!hasBags && DRAWS[m.id]) throw new Error(`${m.id}: DRAWS has a rule for it, but its setup fills no number bag`);
   const o = m.obstacles;
   return {
     id: m.id,
@@ -221,6 +254,8 @@ const missionOut = (m: any) => {
     noHyperspace: m.noHyperspace,
     random: RANDOM_SETUPS[m.id],
     scripted: SCRIPTED_SQUADS[m.id],
+    draws: DRAWS[m.id],
+    bags: hasBags ? bags : undefined,
     pieces,
   };
 };
@@ -246,6 +281,12 @@ const data = {
   aiCards: Object.values(AI_CARDS)
     .map((c: any) => ({ id: c.id, name: c.name, ship: c.ship, size: (cards.ships[c.ship]?.base ?? 'Small').toLowerCase() }))
     .sort((a: any, b: any) => a.id.localeCompare(b.id)),
+  emplacements: Object.fromEntries(
+    ['turbolaser', 'shield', 'fuel', 'sensor', 'command', 'cargo', 'beacon', 'relay'].map((type) => {
+      const e = addEmplacement({ ships: [] }, type, { x: 0, y: 0 });
+      return [type, { name: e.name, hull: e.maxHull, shields: e.maxShields, agility: e.agility }];
+    }),
+  ),
   shapes: {
     asteroid: ASTEROIDS.map((s: any) => ({ name: s.name, poly: s.poly })),
     debris: DEBRIS.map((s: any) => ({ name: s.name, poly: s.poly })),

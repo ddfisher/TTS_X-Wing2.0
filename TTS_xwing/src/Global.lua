@@ -133,7 +133,12 @@ local Spawner = require("Game.Component.Spawner.Spawner")
 
 -- HotAC mission setup: the HOTAC Mission panel (Set up mission, Reinforcements)
 local MissionSetup = require("Game.HotAC.Mission.MissionSetup")
-MissionSetup.init({ newSpawner = Spawner.newSpawner, saveManager = SaveManager })
+MissionSetup.init({
+    newSpawner = Spawner.newSpawner,
+    saveManager = SaveManager,
+    -- the AI's round (it follows the Turn Marker), for the squads a mission's draw brings in next round
+    round = function() return AIModule.state and AIModule.state.round or nil end,
+})
 
 -- Arc checks
 ArcCheck = require("Game.Mechanic.ArcCheck")

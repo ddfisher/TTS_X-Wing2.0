@@ -52,6 +52,13 @@ Pieces.EMPLACEMENTS = {
 
 Pieces.MINEFIELD = "Minefield"
 Pieces.TRACKING_TOKEN = "Tracking Token"
+--- Tokens by the engine's kind: the HOTAC Obstacles bag's piece (the Escape Pod and Container are put
+--- down when a scan finds them)
+Pieces.TOKENS = {
+    tracking = Pieces.TRACKING_TOKEN,
+    pod = "Escape Pod",
+    container = "Container",
+}
 
 --- The X-Wing pilot each Imperial AI card's ship is spawned as (its Initiative and abilities come
 --- from the HOTAC Imperial pilot card it drew).
