@@ -33,6 +33,8 @@ Loader.shared["test.luaunit"] = lu
 local TTS = require("Test.Offline.TTS")
 Loader.shared["test.offline.tts"] = TTS
 Loader.shared["test.offline.loader"] = Loader
+-- the VSCode TTS plugin's console module, which Global requires
+Loader.shared["vscode/console"] = true
 
 -- Older tests that don't need TTS (by class name -> module)
 local legacy = {

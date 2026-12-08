@@ -87,4 +87,20 @@ function TestOfflineTTS:test_case_insensitive_require()
     lu.assertIs(a, b)
 end
 
+function TestOfflineTTS:test_objects_answer_to_pascal_case_and_are_userdata()
+    local obj = TTS.newObject({ name = "Ship" })
+    lu.assertEquals("Ship", obj.GetName())
+    lu.assertEquals("userdata", TTS.newEnv(obj).type(obj))
+    lu.assertFalse(obj.isDestroyed())
+    obj.destruct()
+    lu.assertTrue(obj.isDestroyed())
+end
+
+function TestOfflineTTS:test_vector_lerp_color_hex_and_player_actions()
+    local v = Vector(0, 0, 0):lerp(Vector(2, 4, 6), 0.5)
+    lu.assertEquals({ 1, 2, 3 }, { v.x, v.y, v.z })
+    lu.assertEquals("ff0000ff", Color(1, 0, 0):toHex())
+    lu.assertEquals("Delete", Player.Action.Delete)
+end
+
 return { TestOfflineTTS = TestOfflineTTS }

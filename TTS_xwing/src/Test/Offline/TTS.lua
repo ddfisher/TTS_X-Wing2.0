@@ -266,6 +266,10 @@ function Vector.sqrMagnitude(v) return v.x * v.x + v.y * v.y + v.z * v.z end
 function Vector.normalized(v) local m = Vector.magnitude(v); return m == 0 and vec(0, 0, 0) or v / m end
 function Vector.dot(a, b) b = vec(b); return a.x * b.x + a.y * b.y + a.z * b.z end
 function Vector.cross(a, b) b = vec(b); return vec(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) end
+function Vector.lerp(a, b, t)
+    b = vec(b)
+    return vec(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+end
 function Vector.distance(a, b) return Vector.magnitude(vec(a) - vec(b)) end
 function Vector.equals(a, b, margin)
     margin = margin or 1e-3
@@ -329,6 +333,12 @@ end
 function Color.fromString(name) return Color[name] end
 function Color.copy(c) return col(c.r, c.g, c.b, c.a) end
 function Color.get(c) return c.r, c.g, c.b, c.a end
+function Color.toHex(c, includeAlpha)
+    local function byte(v) return string.format("%02x", math.floor(math.max(0, math.min(1, v)) * 255 + 0.5)) end
+    local hex = byte(c.r) .. byte(c.g) .. byte(c.b)
+    if includeAlpha ~= false then hex = hex .. byte(c.a) end
+    return hex
+end
 setmetatable(Color, { __call = function(_, r, g, b, a) return col(r, g, b, a) end })
 TTS.Color = Color
 
@@ -403,7 +413,8 @@ end
 
 Object.__index = function(handle, key)
     local obj = rawget(handle, "__state")
-    local method = ObjectMethods[key]
+    -- (TTS also answers to PascalCase: obj.GetName())
+    local method = ObjectMethods[key] or (type(key) == "string" and ObjectMethods[key:sub(1, 1):lower() .. key:sub(2)])
     if method then
         return function(...) return method(obj, ...) end
     end
@@ -428,6 +439,7 @@ end
 
 local O = ObjectMethods
 function O.getGUID(o) return o.guid end
+function O.isDestroyed(o) return o.destroyed end
 function O.getName(o) return o.name end
 function O.setName(o, n) o.name = n; return true end
 function O.getDescription(o) return o.description end
@@ -965,7 +977,13 @@ function TTS.api()
         table.insert(world.coroutines, coroutine.create(fn))
         return true
     end
+    local playerActions = {}
+    for _, action in ipairs({ "Copy", "Cut", "Delete", "FlipOver", "Group", "Paste", "PickUp", "Randomize",
+        "RotateLeft", "RotateRight", "Select", "Under", "Change", "ChangeColor" }) do
+        playerActions[action] = action
+    end
     api.Player = setmetatable({
+        Action = playerActions,
         getPlayers = function() return {} end,
         getColors = function() return { "White", "Red", "Blue" } end,
         getAvailableColors = function() return { "White", "Red", "Blue" } end,
@@ -998,6 +1016,11 @@ function TTS.api()
     api.Turns = { enable = false, turn_color = "White" }
     api.Time = { time = function() return world.frame / TTS.FPS end }
     api.os = os
+    -- TTS objects are userdata
+    api.type = function(v)
+        if getmetatable(v) == Object then return "userdata" end
+        return type(v)
+    end
     api.addContextMenuItem = function() return true end
     api.clearContextMenu = function() return true end
     api.addHotkey = function() return true end
@@ -1042,7 +1065,7 @@ function TTS.reset()
     TTS.Global = world.global
     -- refresh the globals Lua code outside object scripts sees
     for k, v in pairs(TTS.api()) do
-        if k ~= "print" and k ~= "os" then
+        if k ~= "print" and k ~= "os" and k ~= "type" then
             _G[k] = v
         end
     end
