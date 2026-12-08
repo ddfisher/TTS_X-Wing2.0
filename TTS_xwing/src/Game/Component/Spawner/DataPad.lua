@@ -700,7 +700,8 @@ function hotacVendorData(pilot)
     local out = {}
     if type(vendor.name) == 'string' then
         -- (cut first: the builder allows 40 characters, and a pattern on a long string is slow in TTS)
-        local name = string.sub(vendor.name, 1, 60):match('^%s*(.-)%s*$')
+        -- ([ and ] would colour chat text; a ship's name loses " and turns * into • when saved)
+        local name = string.sub(vendor.name, 1, 60):gsub('[%[%]"%*]', ''):match('^%s*(.-)%s*$')
         if name ~= '' then
             out.name = name
         end
@@ -1266,6 +1267,10 @@ function idSpawner(idTable)
         fList.Pilots[k].Data.texture = masterPilotDB[pilot_xws_id].texture
         fList.Pilots[k].Data.textures = masterShipDB[Ship].textures
         fList.Pilots[k].Data.limited = masterPilotDB[pilot_xws_id].limited
+        if idTable.Names and idTable.Names[k] then
+            -- (a ship named for its own pilot isn't the stand-in card's limited pilot: no • on its base)
+            fList.Pilots[k].Data.limited = nil
+        end
         fList.Pilots[k].Data.shipId = Ship
         fList.Pilots[k].Data.initiative = masterPilotDB[pilot_xws_id].initiative
         if idTable.Initiatives and idTable.Initiatives[k] ~= nil then

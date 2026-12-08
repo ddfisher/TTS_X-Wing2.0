@@ -225,6 +225,22 @@ function TestHotacImport:test_unusable_vendor_data_is_ignored()
     end
 end
 
+function TestHotacImport:test_a_callsign_loses_chat_colour_brackets_quotes_and_stars()
+    local pad = loadDataPad()
+    hotacImport(pad, (XWING_NAMED:gsub('"name":"Red Five"', '"name":" [ff0000]\\"Red*\\" Five "')))
+    lu.assertEquals("ff0000Red Five", spawnedSquads()[1].Pilots[1].name)
+end
+
+function TestHotacImport:test_a_named_stand_in_gives_no_limited_bullet()
+    local pad = loadDataPad()
+    hotacImport(pad, (XWING_NAMED:gsub('"id":"redsquadronveteran"', '"id":"lukeskywalker"')))
+    local squad = spawnedSquads()[1]
+    lu.assertEquals("Red Five", squad.Pilots[1].name)
+    lu.assertNil(squad.Pilots[1].Data.limited)
+    -- the ability pilot's card keeps its own
+    lu.assertEquals(1, squad.Pilots[2].Data.limited)
+end
+
 function TestHotacImport:test_a_callsign_is_trimmed_and_kept_short()
     local pad = loadDataPad()
     local long = string.rep("x", 100)
