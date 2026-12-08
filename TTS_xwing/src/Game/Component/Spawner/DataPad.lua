@@ -170,6 +170,7 @@ function initiate()
     self.createButton({ click_function = 'configuration', function_owner = self, label = "Configuration", position = { -0.5, 0.45, -0.1 }, width = 1600, height = 380, font_size = 200, scale = { 0.25, 0.25, 0.25 } })
     self.createButton({ click_function = 'scenario', function_owner = self, label = "Scenario Setup", position = { 0.5, 0.45, -0.1 }, width = 1600, height = 380, font_size = 200, scale = { 0.25, 0.25, 0.25 } })
     self.createButton({ click_function = 'spawnStart', function_owner = self, label = 'Spawn List', position = { 0, 0.45, 0.45 }, width = 2000, height = 500, font_size = 200, scale = { 0.25, 0.25, 0.25 } })
+    self.createButton({ click_function = 'hotacImportStart', function_owner = self, label = 'HotAC Import', position = { 0, 0.45, -0.35 }, width = 2000, height = 380, font_size = 200, scale = { 0.25, 0.25, 0.25 } })
     if hasSpawned then
         self.createButton({ click_function = 'relocateSpawned', function_owner = self, label = 'Move To Player', position = { 0.6, 0.45, 0.8 }, width = 1600, height = 380, font_size = 200, scale = { 0.15, 0.15, 0.15 } })
     end
@@ -457,6 +458,67 @@ function xwsLoad(playerColor)
     end
 end
 
+-- HotAC Import: paste the TTS export of the HotAC pilot builder (an XWS list)
+-- and spawn it, without choosing a points ruleset first. The first pilot in the
+-- list is the HotAC pilot's ship; the pilots after it are there for the pilot
+-- abilities they bought, so they come as pilot cards only: no ship or dial.
+function hotacImportStart()
+    self.clearButtons()
+    self.clearInputs()
+    hotacList = nil
+    self.createButton({ click_function = 'DummyFFG', function_owner = self, label = 'Paste HotAC pilot', position = { 0, 0.45, -0.3 }, width = 2400, height = 520, font_size = 240, scale = { 0.25, 0.25, 0.25 } })
+    self.createInput({ input_function = 'hotacImportAction', function_owner = self, label = 'Paste the TTS export here and press Enter', position = { 0, 0.45, 0.2 }, width = 1000, height = 500, font_size = 50, scale = { 0.5, 0.5, 0.5 } })
+    self.createButton({ click_function = 'hotacImportClick', function_owner = self, label = 'Spawn Pilot', position = { 0, 0.45, 0.6 }, width = 1800, height = 520, font_size = 240, scale = { 0.15, 0.15, 0.15 } })
+    self.createButton({ click_function = 'initiate', function_owner = self, label = 'Back', position = { -0.5, 0.45, 0.8 }, width = 1000, height = 300, font_size = 150, scale = { 0.21, 0.21, 0.21 } })
+end
+
+--HotAC Import input field: Enter spawns
+function hotacImportAction(obj, playerColor, value, editing)
+    if not editing then
+        hotacList = value
+    else
+        local nl_index = string.find(value, '\n')
+        if nl_index ~= nil then
+            hotacList = string.sub(value, 1, nl_index - 1)
+            hotacImportLoad(playerColor)
+        end
+    end
+end
+
+--HotAC Import spawn button
+function hotacImportClick(obj, playerColor, alt_click)
+    hotacImportLoad(playerColor)
+end
+
+function hotacImportLoad(playerColor)
+    if hotacList == nil or hotacList:match('^%s*$') then
+        printToColor('Paste the TTS export from the HotAC pilot builder first.', playerColor, { 1, 0.6, 0 })
+        return
+    end
+    local ok, list = pcall(JSON.decode, hotacList)
+    if not ok or type(list) ~= 'table' or type(list.pilots) ~= 'table' or list.pilots[1] == nil then
+        printToAll('That isn\'t a pilot from the HotAC builder: copy its TTS export and paste it here.', { 1, 0, 0 })
+        return
+    end
+    useRulesetForList(list)
+    savingList = false
+    xwsSpawn(list, playerColor, { cardOnlyAfterFirst = true })
+end
+
+-- Pick the card data for an XWS list by its version: 2.0 lists use the 2.0
+-- Legacy cards (as "Legacy Points" does), others the current ones.
+function useRulesetForList(list)
+    if type(list.version) == 'string' and list.version:find('^2%.0') then
+        masterPilotDB = legacyMasterPilotDB
+        masterUpgradesDB = legacyMasterUpgradesDB
+        loadPoints("X2PO")
+    else
+        masterPilotDB = xwaMasterPilotDB
+        masterUpgradesDB = xwaMasterUpgradesDB
+        loadPoints("XWA")
+    end
+end
+
 function loadPoints(ruleset)
     if VERSION_DATA.ruleset == ruleset then
         return
@@ -621,11 +683,14 @@ factions =
 }
 
 --Takes the XWS JSON and the xws <-> FFG ID map and constructs a parts list to pass to idSpawner
-function xwsSpawn(list, playerColor)
+--options.cardOnlyAfterFirst: spawn only the pilot cards of the pilots after the first (HotAC Import)
+function xwsSpawn(list, playerColor, options)
+    options = options or {}
     if list then
         local parts = {}
         parts.Pilots = {}
         parts.Upgrades = {}
+        parts.CardOnly = {}
         parts.spawnCard = self
         parts.Faction = list.faction
         if not validateFaction(parts.Faction) then
@@ -642,6 +707,9 @@ function xwsSpawn(list, playerColor)
             end
             parts.Pilots[k] = pilot_xws_id
             parts.Upgrades[k] = {}
+            if options.cardOnlyAfterFirst and k > 1 then
+                parts.CardOnly[k] = true
+            end
 
             if pilot.upgrades then
                 local upgradeCount = 1
@@ -669,6 +737,16 @@ function xwsSpawn(list, playerColor)
         end
 
         idSpawner(parts)
+
+        local cardOnlyNames = {}
+        for k, pilot_xws_id in pairs(parts.Pilots) do
+            if parts.CardOnly[k] then
+                table.insert(cardOnlyNames, masterPilotDB[pilot_xws_id].name)
+            end
+        end
+        if #cardOnlyNames > 0 then
+            printToAll("Pilot cards only, for their abilities: " .. table.concat(cardOnlyNames, ", ") .. ".", { 0.6, 0.8, 1 })
+        end
 
         local player  = Player[playerColor]
         local message = player.steam_name .. " spawned a list"
@@ -1037,15 +1115,19 @@ function calculateShipIndicators(idTable)
         return {}
     end
     shipTable = {}
-    for k, pilot_xws_id in pairs(idTable.Pilots) do
-        local ship = masterPilotDB[pilot_xws_id].ship_type
-        if shipTable[ship] == nil then
-            shipTable[ship] = { k }
-        else
-            table.insert(shipTable[ship], k)
-        end
-    end
     pilotIndicators = {}
+    for k, pilot_xws_id in pairs(idTable.Pilots) do
+        -- (a pilot card without a ship has no ship to tell apart)
+        if not (idTable.CardOnly and idTable.CardOnly[k]) then
+            local ship = masterPilotDB[pilot_xws_id].ship_type
+            if shipTable[ship] == nil then
+                shipTable[ship] = { k }
+            else
+                table.insert(shipTable[ship], k)
+            end
+        end
+        pilotIndicators[k] = 0
+    end
     local i = 1
     for ship, pilots in pairs(shipTable) do
         if #pilots > 1 then
@@ -1099,6 +1181,7 @@ function idSpawner(idTable)
         fList.Pilots[k] = {}
         fList.Pilots[k].id = pilot_xws_id
         fList.Pilots[k].name = pilotName
+        fList.Pilots[k].cardOnly = (idTable.CardOnly ~= nil and idTable.CardOnly[k] == true)
         local cost = 50
         if VERSION_DATA.pilots[pilot_xws_id] then
             cost = VERSION_DATA.pilots[pilot_xws_id].cost
@@ -2663,6 +2746,10 @@ end
 
 -- Dummy functions for label buttons
 function Dummy()
+end
+
+-- (the "Paste XWS" and "Paste HotAC pilot" labels)
+function DummyFFG()
 end
 
 function Dummy1()

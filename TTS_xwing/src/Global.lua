@@ -324,10 +324,43 @@ XW_cmd.Diagnose = function(ship)
     end
 end
 
+-- The non-blank lines of a description, trimmed
+XW_cmd.SplitLines = function(text)
+    local lines = {}
+    for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+        line = line:match("^%s*(.-)%s*$")
+        if line ~= "" then
+            table.insert(lines, line)
+        end
+    end
+    return lines
+end
+
+-- Several commands, one per line: process the first, and leave the rest in the
+-- description, so each runs once the one before has finished (the description
+-- is checked again shortly). Text that isn't all commands is left alone.
+XW_cmd.ProcessLines = function(obj, lines)
+    for _, line in ipairs(lines) do
+        if XW_cmd.CheckCommand(line) == nil then
+            return false
+        end
+    end
+    if not XW_cmd.Process(obj, lines[1]) then
+        return false
+    end
+    obj.setDescription(table.concat(lines, "\n", 2))
+    return true
+end
+
 -- Process provided command on a provided object
 -- Return true if command has been executed/started
 -- Return false if object cannot process commands right now or command was invalid
 XW_cmd.Process = function(obj, cmd)
+    local lines = XW_cmd.SplitLines(cmd)
+    if #lines > 1 then
+        return XW_cmd.ProcessLines(obj, lines)
+    end
+
     -- Trim whitespaces
     cmd = cmd:match("^%s*(.-)%s*$")
 
@@ -358,7 +391,8 @@ XW_cmd.Process = function(obj, cmd)
         local info = MoveData.DecodeInfo(cmd, obj)
         MoveModule.PerformMove(cmd, obj)
     elseif type == 'historyHandle' then
-        if cmd == 'q' or cmd == 'undo' then
+        cmd = cmd:lower()
+        if cmd == 'q' or cmd == 'u' or cmd == 'undo' then
             MoveModule.UndoMove(obj)
         elseif cmd == 'z' or cmd == 'redo' then
             MoveModule.RedoMove(obj)
@@ -2835,7 +2869,7 @@ end
 MoveModule.moveHistory = {}
 
 -- Hostory-related commads
-XW_cmd.AddCommand('[qz]', 'historyHandle')
+XW_cmd.AddCommand('[qzu]', 'historyHandle') -- q, u: undo; z: redo
 XW_cmd.AddCommand('undo', 'historyHandle')
 XW_cmd.AddCommand('redo', 'historyHandle')
 XW_cmd.AddCommand('keep', 'historyHandle')
