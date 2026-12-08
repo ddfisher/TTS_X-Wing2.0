@@ -69,6 +69,15 @@ function TestHotacImport:test_clicking_the_paste_labels_does_nothing()
     lu.assertEquals(0, #spawnedSquads())
 end
 
+function TestHotacImport:test_the_paste_heading_says_where_to_paste()
+    local pad = loadDataPad()
+    TTS.clickButton(pad, "^HotAC Import$")
+    TTS.clickButton(pad, "^Paste HotAC pilot$", "Red")
+    local hints = TTS.messagesMatching("Click the box below, paste the TTS export")
+    lu.assertEquals(1, #hints)
+    lu.assertEquals("chat:Red", hints[1].kind)
+end
+
 function TestHotacImport:test_pasting_spawns_without_choosing_a_ruleset()
     local pad = loadDataPad()
     hotacImport(pad, YWING)
