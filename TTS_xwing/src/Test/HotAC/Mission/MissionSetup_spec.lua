@@ -397,6 +397,30 @@ function TestMissionSetup:test_a_cloud_edges_flat_side_is_measured_exactly()
     lu.assertEquals(2, onIt)
 end
 
+--- A PDF just taken out grows to its page's size after it has loaded: the second copy keeps clear of it.
+function TestMissionSetup:test_the_second_mission_pack_keeps_clear_of_a_new_first_copy()
+    local env = table_({ 3 })
+    local pdf = { Name = "Custom_PDF", Nickname = "", CustomPDF = { PDFUrl = "https://steamusercontent-a.akamaihd.net/ugc/"
+        .. env.MissionSetup.MISSION_PACK.url .. "/E578/", PDFPage = 0 } }
+    TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
+        { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { pdf } } } })
+    local pack = env.MissionSetup.MISSION_PACK
+    env.MissionSetup.setUp("capture-officer")
+    -- until the second copy is first put beside the first
+    local first, second = nil, nil
+    for _ = 1, 2000 do
+        TTS.step(1)
+        first, second = getObjectsWithTag(pack.tag)[1], getObjectsWithTag(pack.nextTag)[1]
+        if second and second.Book.getPage() == pack.pageIndex(6) + 1 then break end
+    end
+    lu.assertNotNil(second)
+    lu.assertAlmostEquals(first.getPosition().x + first.getBounds().size.x * pack.spacing, second.getPosition().x, 1e-6)
+    -- then the first takes its page's size
+    first.setScale({ 4, 1, 4 })
+    TTS.settle()
+    lu.assertAlmostEquals(first.getPosition().x + 4 * pack.spacing, second.getPosition().x, 1e-6)
+end
+
 function TestMissionSetup:test_the_mission_pack_opens_at_the_mission()
     local env = table_({ 3 })
     local pdf = { Name = "Custom_PDF", Nickname = "", CustomPDF = { PDFUrl = "https://steamusercontent-a.akamaihd.net/ugc/"

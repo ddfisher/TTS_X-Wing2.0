@@ -60,6 +60,9 @@ MissionSetup.MISSION_PACK = {
     nextTag = "HotacMissionPackNext",
     -- the second copy's centre is this many widths of the first to its right
     spacing = 1.2,
+    -- and is put there again this often (seconds), this many times, while a new copy takes its size
+    settleEvery = 0.25,
+    settleTimes = 24,
     -- above the row of AI sheets (left of where squads are spawned)
     at = { x = -27, y = 1.5, z = 50 },
     rotY = 180,
@@ -1052,14 +1055,21 @@ function MissionSetup.openMissionPack(page)
     Wait.condition(function()
         if not first.isDestroyed() then first.Book.setPage(index) end
     end, function() return loaded(first) end, 30)
+    --- The second copy to the right of the first, as it's read from the Rebels' side.
+    local function placeSecond()
+        if first.isDestroyed() or second.isDestroyed() then return end
+        local at, width = first.getPosition(), first.getBounds().size.x
+        local want = { at.x + width * pack.spacing, at.y, at.z }
+        local now = second.getPosition()
+        if math.abs(now.x - want[1]) > 0.01 or math.abs(now.z - want[3]) > 0.01 then second.setPosition(want) end
+    end
     Wait.condition(function()
         if second.isDestroyed() then return end
         second.Book.setPage(index + 1)
-        if not first.isDestroyed() then
-            -- to the right of the first, as it's read from the Rebels' side
-            local at, width = first.getPosition(), first.getBounds().size.x
-            second.setPosition({ at.x + width * pack.spacing, at.y, at.z })
-        end
+        placeSecond()
+        -- a PDF just taken out is still growing to its page's size for a moment after it has loaded,
+        -- so it's measured again for a few seconds
+        Wait.time(placeSecond, pack.settleEvery, pack.settleTimes)
     end, function() return loaded(first) and loaded(second) end, 30)
     return true
 end
