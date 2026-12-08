@@ -567,6 +567,8 @@ local function spawnShips(specs, faction, side, ai)
         sound = false,
     })
     anchor.setLock(true)
+    -- the mission's, so clearing it takes it away if the squad never finishes
+    tagged(anchor)
     local done, guids, failure = false, nil, nil
     list.spawnCard = anchor
     list.onComplete = function(g, err)
@@ -574,8 +576,9 @@ local function spawnShips(specs, faction, side, ai)
     end
     guarded("starting the Spawner", deps.newSpawner, list)
     local finished = waitUntil(function() return done end, MissionSetup.SPAWN_TIMEOUT)
-    anchor.destruct()
+    -- (left for the Spawner, which may still be using it, if it never finished)
     if not finished then error("the squad took too long to spawn") end
+    anchor.destruct()
     if guids == nil then error("the Spawner failed: " .. tostring(failure)) end
 
     -- everything it spawned is the mission's; the ships by name (the Spawner spawns them in the
@@ -1074,6 +1077,16 @@ function MissionSetup.openMissionPack(page)
     return true
 end
 
+--- Places a squad and spawns it. It only counts as arrived once it's on the table, so a squad that
+--- failed to spawn is still among the reinforcements, to be brought in again.
+local function bringIn(plan, d, name)
+    local deployed = guarded("placing " .. name, MissionPlan.deploy, plan, d, name, guarded("finding what's on the board", occupiedNow))
+    if not deployed then return end
+    plan.deployed[name] = nil
+    spawnSquad(deployed)
+    plan.deployed[name] = deployed.vector
+end
+
 --- Removes everything a mission put on the table.
 local function clearTable()
     for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do obj.destruct() end
@@ -1111,8 +1124,7 @@ function MissionSetup.setUp(missionId)
         step("letting the pieces settle")
         settleAndLock()
         for _, name in ipairs(MissionPlan.firstWave(plan, d)) do
-            local deployed = guarded("placing " .. name, MissionPlan.deploy, plan, d, name, guarded("finding what's on the board", occupiedNow))
-            if deployed then spawnSquad(deployed) end
+            bringIn(plan, d, name)
         end
         guarded("listing the reinforcements", announceReinforcements, plan, d)
         refreshUI()
@@ -1142,8 +1154,7 @@ function MissionSetup.reinforce(name)
     end
     return run("bringing in reinforcements", function()
         for _, n in ipairs(names) do
-            local deployed = guarded("placing " .. n, MissionPlan.deploy, state.plan, d, n, guarded("finding what's on the board", occupiedNow))
-            if deployed then spawnSquad(deployed) end
+            bringIn(state.plan, d, n)
         end
         announceReinforcements(state.plan, d)
     end)

@@ -212,6 +212,25 @@ function TestMissionSetup:test_reinforcements_come_on_demand()
     lu.assertTrue(#TTS.messagesMatching("^" .. first.name .. " arrives at vector") > 0)
 end
 
+--- A squad that fails to spawn hasn't arrived: it's still to come, to be brought in again.
+function TestMissionSetup:test_a_squad_that_fails_to_spawn_can_come_again()
+    local env = table_({ 3, 3, 3 })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local first = MissionPlan.reinforcements(plan, Data)[1]
+    env.MissionSetup.init({ seed = function() return 1 end, newSpawner = function(list)
+        Wait.frames(function() list.onComplete(nil, "no Data Pad") end, 2)
+    end })
+    env.HotacMission_Next()
+    TTS.settle()
+    lu.assertTrue(#TTS.messagesMatching("the Spawner failed") > 0)
+    lu.assertNil(plan.deployed[first.name])
+    lu.assertEquals(first.name, MissionPlan.reinforcements(plan, Data)[1].name)
+    -- and the spawn's anchor is gone
+    for _, obj in ipairs(missionObjects()) do lu.assertNotEquals("BlockSquare", obj.type) end
+end
+
 function TestMissionSetup:test_one_squad_by_its_button()
     local env = table_({ 2 })
     env.MissionSetup.setUp("imperial-entanglements")
