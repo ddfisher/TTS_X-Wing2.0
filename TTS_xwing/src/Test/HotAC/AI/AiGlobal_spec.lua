@@ -122,6 +122,9 @@ function T:test_activates_by_initiative_with_formations_escorts_and_fleeing()
     -- Initiative 1: the formation, lowest number first, both flying the leader's maneuver
     lu.assertEquals(self.moves, { 'Alpha 1:s4', 'Alpha 2:s4' })
     lu.assertEquals(self.actions, { 'Alpha 1:actions', 'Alpha 2:actions' })
+    local hl = '[' .. G.AIModule.TARGET_HEX .. ']'
+    lu.assertEquals(TTS.messagesMatching('^Alpha 1 %(')[1].text, 'Alpha 1 (Attack AI, formation Alpha) targets ' .. hl .. 'X-Wing[-]')
+    lu.assertEquals(TTS.messagesMatching('^Alpha 2 %(')[1].text, 'Alpha 2 (Attack AI, formation Alpha) ' .. hl .. 'flies in formation[-]')
     lu.assertEquals(#TTS.messagesMatching('Next: Rebels at Initiative 1 or less, then AI Initiative 2'), 1)
 
     self:activate()

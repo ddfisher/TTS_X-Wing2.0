@@ -871,12 +871,19 @@ local function aiSay(text)
     printToAll(text, AIModule.YELLOW)
 end
 
--- One chat line for an AI ship's activation:
--- "Alpha 2 (Attack AI, formation Alpha) targets X-Wing; flies its formation's maneuver"
-AIModule.ActivationLine = function(name, label, goal, notes)
+-- One chat line for an AI ship's activation, what it's after highlighted:
+-- "Alpha 1 (Attack AI, formation Alpha) targets X-Wing"
+-- "Alpha 2 (Attack AI, formation Alpha) flies in formation"
+AIModule.ActivationLine = function(name, label, goal, notes, inFormation)
     local line = string.format('%s (%s)', name, label)
+    local highlight = function(text) return '[' .. AIModule.TARGET_HEX .. ']' .. text .. '[-]' end
+    if inFormation then
+        line = line .. ' ' .. highlight('flies in formation')
+        if notes and #notes > 0 then line = line .. '; ' .. table.concat(notes, '; ') end
+        return line
+    end
     if goal then
-        line = line .. ' ' .. goal.verb .. ' [' .. AIModule.TARGET_HEX .. ']' .. tostring(goal.name) .. '[-]'
+        line = line .. ' ' .. goal.verb .. ' ' .. highlight(tostring(goal.name))
     end
     if notes and #notes > 0 then
         line = line .. (goal and '; ' or ': ') .. table.concat(notes, '; ')
@@ -1265,7 +1272,8 @@ AIModule.PerformManeuver = function(ship, take_action, onDone)
     end
 
     local info = world.info(ship)
-    aiSay(AIModule.ActivationLine(ship.getName(), AiBehaviour.label(info.config, info.strikeTargets), plan.goal, plan.notes))
+    aiSay(AIModule.ActivationLine(ship.getName(), AiBehaviour.label(info.config, info.strikeTargets), plan.goal, plan.notes,
+        plan.inFormation))
     if AIModule.verbose then
         for _, line in ipairs(plan.debug or {}) do
             printToAll('    ' .. line, AIModule.GREY)

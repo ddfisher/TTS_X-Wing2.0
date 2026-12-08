@@ -245,6 +245,7 @@ end
 --   plan.obstacle: the obstacle it will overlap, if any
 --   plan.destroyed: it can't stay on the board
 --   plan.goal: { verb, name }: what it's after, for the chat ('targets', 'X-Wing')
+--   plan.inFormation: it flies the maneuver its formation's first ship chose
 --   plan.notes: what else players should know (formation, ionized, swerves, board edge)
 --   plan.debug: how it chose (arcs, ranges, tables, rolls)
 function C:plan(ship)
@@ -286,7 +287,7 @@ function C:plan(ship)
             end
         else
             choice.move = shared.move
-            table.insert(notes, "flies its formation's maneuver")
+            plan.inFormation = true
             table.insert(debug, 'formation maneuver: ' .. shared.move)
         end
         plan.shared = shared.move
