@@ -15,11 +15,17 @@
     to arrive puts that type's AI sheet out north of the board instead. Allied ships,
     flown by the players, keep theirs. The plan is saved with the game.
 
+    In the missions with a draw bag of number tokens (MissionDraws), the pieces the players
+    scan or disable get right-click items that draw from it and carry out what the number
+    means: a Prototype TIE Defender's come from its own menu (Ship/CompositeBase.lua asks
+    HotacMission_ShipMenu), the tokens' and emplacements' are added here.
+
     Global requires this and calls MissionSetup.init once; the panel's buttons call the
     HotacMission_* globals defined here. Long work runs as a coroutine, a step a frame.
 ]]
 
 local MissionPlan = require("Game.HotAC.Mission.MissionPlan")
+local MissionDraws = require("Game.HotAC.Mission.MissionDraws")
 local Geometry = require("Game.HotAC.Mission.Geometry")
 local Board = require("Game.HotAC.Mission.Board")
 local Pieces = require("Game.HotAC.Mission.Pieces")
@@ -82,6 +88,7 @@ local state = {
     layout = nil,   -- { obstacles = {...}, pieces = {...} } as placed (engine frame)
     staging = {},   -- next staging spot per side { x, z }
     sheets = {},    -- the AI sheets out on the table, by AI card (ship type)
+    menus = {},     -- the pieces given right-click items for the mission's draws, by GUID
     busy = false,
 }
 
@@ -762,7 +769,11 @@ local function spawnSquad(deployed)
     end
     guarded("putting out the AI sheets", showSheets, deployed)
     local sq = MissionPlan.squad(state.plan, deployed.name)
-    say(deployed.name .. " arrives at vector " .. deployed.vector .. ":", COLOR.imperial)
+    if deployed.at then
+        say(deployed.name .. " arrives at " .. deployed.vector .. ":", COLOR.imperial)
+    else
+        say(deployed.name .. " arrives at vector " .. deployed.vector .. ":", COLOR.imperial)
+    end
     for _, line in ipairs(MissionPlan.describeSquad(d, sq)) do say("  " .. line, COLOR.imperial) end
     if sq.hunting then say("  It hunts " .. sq.hunting .. ".", COLOR.imperial) end
 end
@@ -911,6 +922,34 @@ local function placeObstacles(plan, d)
     return out
 end
 
+--- An emplacement or token (or minefield) of the mission, from the HOTAC Obstacles bag's contents, else
+--- a plain marker. Emplacements and tokens remember the name they were put down with (their memo), which
+--- the mission's draws know them by.
+local function placePiece(p, hotac)
+    local pos = Board.toWorld(p.x, p.y)
+    local obj = nil
+    if p.kind == "emplacement" then
+        local pd = pieceData(hotac, Pieces.EMPLACEMENTS[p.type] or "")
+        local desc = statsText(p)
+        if pd then
+            obj = spawnPiece(pd, pos, Board.pieceRotY(p.h or 0), p.name, desc)
+        else
+            obj = spawnMarker(p.name, p.x, p.y, p.h, 40, desc, { 0.6, 0.6, 0.65 })
+        end
+    else
+        local name = p.kind == "token" and (Pieces.TOKENS[p.token or "tracking"] or Pieces.TRACKING_TOKEN) or Pieces.MINEFIELD
+        local pd = pieceData(hotac, name)
+        if pd then
+            obj = spawnPiece(pd, pos, 0, p.name)
+            if p.kind == "minefield" then obj.addTag("Obstacle") end
+        else
+            obj = spawnMarker(p.name, p.x, p.y, 0, p.kind == "minefield" and 80 or 25, nil, { 0.8, 0.2, 0.2 })
+        end
+    end
+    if p.kind ~= "minefield" then obj.memo = p.name end
+    return obj
+end
+
 local function placePieces(plan, d, obstacles)
     local pieces = guarded("working out the mission's pieces", MissionPlan.pieces, plan, d, obstacles)
     local hotac = hotacContents()
@@ -921,24 +960,8 @@ local function placePieces(plan, d, obstacles)
     end
     local obstacleIds = {}
     for _, p in ipairs(pieces) do
-        local pos = p.x and Board.toWorld(p.x, p.y) or nil
-        if p.kind == "emplacement" then
-            local pd = pieceData(hotac, Pieces.EMPLACEMENTS[p.type] or "")
-            local desc = statsText(p)
-            if pd then
-                spawnPiece(pd, pos, Board.pieceRotY(p.h or 0), p.name, desc)
-            else
-                spawnMarker(p.name, p.x, p.y, p.h, 40, desc, { 0.6, 0.6, 0.65 })
-            end
-        elseif p.kind == "token" or p.kind == "minefield" then
-            local name = p.kind == "token" and Pieces.TRACKING_TOKEN or Pieces.MINEFIELD
-            local pd = pieceData(hotac, name)
-            if pd then
-                local obj = spawnPiece(pd, pos, 0, p.name)
-                if p.kind == "minefield" then obj.addTag("Obstacle") end
-            else
-                spawnMarker(p.name, p.x, p.y, 0, p.kind == "minefield" and 80 or 25, nil, { 0.8, 0.2, 0.2 })
-            end
+        if p.kind == "emplacement" or p.kind == "token" or p.kind == "minefield" then
+            placePiece(p, hotac)
         elseif p.kind == "obstacle" then
             -- a piece that is an obstacle only (Nobody Home's crippled shuttle)
             obstacleIds[p.id] = true
@@ -1103,6 +1126,7 @@ function MissionSetup.setUp(missionId)
             waitFrames(2)
         end
         state.plan, state.layout = nil, nil
+        state.menus = {}
         local players, rebelInit, rebels, how = MissionSetup.force()
         local plan = guarded("planning the mission", MissionPlan.new, d, missionId, {
             players = players,
@@ -1127,6 +1151,7 @@ function MissionSetup.setUp(missionId)
             bringIn(plan, d, name)
         end
         guarded("listing the reinforcements", announceReinforcements, plan, d)
+        MissionSetup.attachMenus()
         refreshUI()
     end)
 end
@@ -1167,12 +1192,225 @@ function MissionSetup.clear()
     end
     clearTable()
     state.plan, state.layout = nil, nil
+    state.menus = {}
     say("HOTAC: mission cleared.")
     refreshUI()
     return true
 end
 
 function MissionSetup.state() return state end
+
+-- Scans and draws (MissionDraws): right-click items on the pieces they act on
+
+local EMPLACEMENT_MM = 40
+
+local function contains(list, x)
+    for _, y in ipairs(list or {}) do
+        if y == x then return true end
+    end
+    return false
+end
+
+--- An AI ship (the mission's, or one given the AI by hand)
+local function isAiShip(ship)
+    return ship.getVar("isAi") == true or ship.getTable("HotacAI") ~= nil
+end
+
+--- What kind of mission piece an object is ("ship", "token", "emplacement"), and the name the mission's
+--- draws know it by: a ship's name, or the name a piece was put down with (its memo).
+local function pieceOf(obj)
+    if obj == nil or obj.isDestroyed() then return nil, nil end
+    if obj.hasTag("Ship") then return "ship", obj.getName() end
+    local key = obj.memo
+    if key == nil or key == "" then return nil, nil end
+    for _, p in ipairs((state.layout or {}).pieces or {}) do
+        if p.name == key and (p.kind == "token" or p.kind == "emplacement") then return p.kind, key end
+    end
+    return nil, key
+end
+
+--- A piece's outline on the board (mm), to measure range to: a ship's base, an emplacement's 40 mm
+--- square, or a token's disc.
+local function outlineOf(obj, kind)
+    local x, y = Board.fromWorld(obj.getPosition())
+    if kind == "ship" then
+        local size = MissionSetup.BASE_MM[(obj.getTable("Data") or {}).Size or "small"] or 40
+        return Geometry.square({ x = x, y = y, h = Board.shipHeading(obj.getRotation().y) }, size)
+    elseif kind == "emplacement" then
+        return Geometry.square({ x = x, y = y, h = obj.getRotation().y }, EMPLACEMENT_MM)
+    end
+    local size = obj.getBounds().size
+    return Geometry.circle(x, y, math.max(1, math.min(size.x, size.z) / 2 / Board.MM), 16)
+end
+
+--- The Rebel ship (any ship not flown by the AI, or the one named `who`) at range 1 of a piece that does
+--- a scan: the clicking player's own if theirs is in range, else the nearest. Nil if none is.
+local function scannerFor(obj, kind, who, color)
+    local target = outlineOf(obj, kind)
+    local guid = obj.getGUID()
+    local best, bestD, mine = nil, math.huge, nil
+    for _, ship in ipairs(getObjectsWithTag("Ship")) do
+        if ship.getGUID() ~= guid and not isAiShip(ship) and (who == "rebel" or ship.getName() == who) then
+            local d = Geometry.distance(outlineOf(ship, "ship"), target)
+            if d <= Geometry.RANGE + 0.5 then
+                if color ~= nil and mine == nil and ship.getVar("owningPlayer") == color then mine = ship end
+                if d < bestD then best, bestD = ship, d end
+            end
+        end
+    end
+    return mine or best
+end
+
+--- Where the Rebel ships are on the board (mm), for the pieces that turn to the nearest.
+local function rebelPositions()
+    local out = {}
+    for _, ship in ipairs(getObjectsWithTag("Ship")) do
+        if not isAiShip(ship) then
+            local x, y = Board.fromWorld(ship.getPosition())
+            if x > 0 and x < Board.SIZE and y > 0 and y < Board.SIZE then out[#out + 1] = { x = x, y = y } end
+        end
+    end
+    return out
+end
+
+--- The Defector joins the Rebels: no longer an AI ship (the players fly her, and the AI's attacks can
+--- target her), and the other Prototypes strike at her.
+local function defect(ship, name, strike, color)
+    ship.setTable("HotacAI", nil)
+    ship.setTable("StrikeTargets", nil)
+    ship.setVar("isAi", false)
+    ship.setName(name)
+    ship.setLock(false)
+    if color ~= nil then ship.setVar("owningPlayer", color) end
+    if ship.getVar("initContextMenu") then ship.call("initContextMenu") end
+    local guid = ship.getGUID()
+    for _, other in ipairs(getObjectsWithTag("Ship")) do
+        if contains(strike, other.getName()) and isAiShip(other) then
+            local config = other.getTable("HotacAI") or {}
+            config.behaviour = "strike"
+            config.objective = name
+            config.objectiveGUID = guid
+            config.formation = nil
+            other.setTable("HotacAI", config)
+            other.setTable("StrikeTargets", nil)
+        end
+    end
+end
+
+--- Carries out what a draw says (in a coroutine: pieces put down settle before they're locked).
+local function applyDraw(obj, key, res, color)
+    local d = MissionSetup.data()
+    for _, line in ipairs(res.say) do say(line[1], COLOR[line[2]] or COLOR.title) end
+    if res.rename then obj.setName(res.rename) end
+    if res.remove then
+        local pieces = state.layout.pieces
+        for i = #pieces, 1, -1 do
+            if pieces[i].name == key and pieces[i].kind == "token" then table.remove(pieces, i) end
+        end
+        state.menus[obj.getGUID()] = nil
+        obj.destruct()
+    end
+    if #res.place > 0 then
+        step("putting down " .. #res.place .. " piece" .. (#res.place == 1 and "" or "s"))
+        local hotac = hotacContents()
+        for _, p in ipairs(res.place) do
+            placePiece(p, hotac)
+            table.insert(state.layout.pieces, p)
+        end
+        settleAndLock()
+    end
+    if res.arrive then
+        local squad = MissionPlan.squad(state.plan, res.arrive.squad)
+        if squad then squad.arrival = res.arrive.round end
+    end
+    if res.defect then guarded("bringing the Defector over", defect, obj, res.defect, res.strike, color) end
+    if res.squad then
+        local spec = res.squad
+        spec.arrival = (deps.round and deps.round()) or 1
+        guarded("building " .. spec.name, MissionPlan.addSquad, state.plan, d, spec)
+        bringIn(state.plan, d, spec.name)
+    end
+    MissionSetup.attachMenus()
+end
+
+--- Does one of a piece's draw actions (its right-click item): checks a scanner is at range 1 when it
+--- needs one, then draws and carries out what the number means. color: the player who clicked.
+function MissionSetup.act(obj, actionId, color)
+    if state.plan == nil then return false end
+    local kind, key = pieceOf(obj)
+    local action = nil
+    for _, a in ipairs(MissionDraws.actions(state.plan, key, kind)) do
+        if a.id == actionId then action = a end
+    end
+    if action == nil then return false end
+    if state.busy then
+        say("HOTAC: still busy with " .. state.busy .. ", try again in a moment.", COLOR.warn)
+        return false
+    end
+    local scanner = nil
+    if action.scanner then
+        scanner = scannerFor(obj, kind, action.scanner, color)
+        if scanner == nil then
+            local who = action.scanner == "rebel" and "No Rebel ship is" or (action.scanner .. " isn't")
+            say("HOTAC: " .. who .. " at range 1 of " .. key .. ".", COLOR.warn)
+            return false
+        end
+    end
+    local x, y = Board.fromWorld(obj.getPosition())
+    local ctx = {
+        kind = kind,
+        scanner = scanner and scanner.getName() or nil,
+        pilot = scanner ~= nil and not scanner.hasTag(MissionSetup.TAG),
+        at = { x = x, y = y },
+        round = deps.round and deps.round() or nil,
+        rebels = rebelPositions(),
+    }
+    return run("drawing for " .. key, function()
+        local res = guarded("drawing for " .. key, MissionDraws.perform, state.plan, MissionSetup.data(), key, actionId, ctx)
+        if res ~= nil then applyDraw(obj, key, res, color) end
+    end)
+end
+
+--- A right-click item on a piece (its own function, so each item keeps its own piece and action).
+local function addMenuItem(obj, action)
+    obj.addContextMenuItem(action.label, function(color) MissionSetup.act(obj, action.id, color) end, false)
+end
+
+--- How a piece the draws have marked looks: a tint (greyed out if it isn't what was sought), and a
+--- highlight on the one that is (highlights aren't saved: they're given again with the menus).
+MissionSetup.LOOKS = {
+    cleared = { tint = { 0.35, 0.35, 0.35 } },
+    destroyed = { tint = { 0.12, 0.12, 0.12 } },
+    found = { tint = { 1, 0.85, 0.3 }, highlight = { 1, 0.85, 0 } },
+    secured = { tint = { 0.55, 1, 0.55 }, highlight = { 0.2, 1, 0.2 } },
+}
+
+--- Gives the mission's pieces their right-click items for its draws, and their looks, as things stand:
+--- tokens and emplacements here; ships rebuild their own menus, which ask HotacMission_ShipMenu.
+function MissionSetup.attachMenus()
+    if state.plan == nil then return end
+    local ships = MissionDraws.ships(state.plan)
+    local looks = MissionDraws.looks(state.plan)
+    for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do
+        if obj.hasTag("Ship") then
+            if contains(ships, obj.getName()) and obj.getVar("initContextMenu") then obj.call("initContextMenu") end
+        else
+            local kind, key = pieceOf(obj)
+            local actions = kind and MissionDraws.actions(state.plan, key, kind) or {}
+            local guid = obj.getGUID()
+            if #actions > 0 or state.menus[guid] then
+                obj.clearContextMenu()
+                for _, a in ipairs(actions) do addMenuItem(obj, a) end
+                state.menus[guid] = #actions > 0 or nil
+            end
+            local look = key and MissionSetup.LOOKS[looks[key] or ""] or nil
+            if look then
+                obj.setColorTint(look.tint)
+                if look.highlight then obj.highlightOn(look.highlight) else obj.highlightOff() end
+            end
+        end
+    end
+end
 
 -- The panel
 
@@ -1295,6 +1533,8 @@ refreshUI = function()
     elseif state.plan then
         local m = MissionPlan.missionById(d, state.plan.mission)
         info = string.format("On the table: %s, %d players, Rebel Initiative %d.", m.name, state.plan.players, state.plan.rebelInit)
+        local draws = MissionDraws.status(state.plan)
+        if draws then info = info .. "\n" .. draws end
     else
         local players, init, _, how = MissionSetup.force()
         local m = MissionPlan.missionById(d, state.choice.mission or d.missions[1].id)
@@ -1381,6 +1621,23 @@ function HotacMission_Squad(_, _, id)
     if i and later[i] then MissionSetup.reinforce(later[i].name) end
 end
 
+-- A ship's right-click items for the mission's draws: Ship/CompositeBase.lua's initContextMenu asks for
+-- them (Global.call("HotacMission_ShipMenu", { ship })) and its items call HotacMission_ShipAction.
+
+function HotacMission_ShipMenu(args)
+    local ship = args and args.ship
+    if ship == nil or state.plan == nil or not ship.hasTag(MissionSetup.TAG) then return {} end
+    local out = {}
+    for _, a in ipairs(MissionDraws.actions(state.plan, ship.getName(), "ship")) do
+        out[#out + 1] = { id = a.id, label = a.label }
+    end
+    return out
+end
+
+function HotacMission_ShipAction(args)
+    if args and args.ship then MissionSetup.act(args.ship, args.action, args.color) end
+end
+
 -- Saving
 
 function MissionSetup.save()
@@ -1399,11 +1656,17 @@ function MissionSetup.restore(saved)
     state.layout = saved.layout
     state.staging = saved.staging or {}
     state.sheets = saved.sheets or {}
-    if state.plan then state.plan.deployed = state.plan.deployed or {} end
+    state.menus = {}
+    if state.plan then
+        state.plan.deployed = state.plan.deployed or {}
+        -- the right-click items aren't saved: once the table has loaded, give them again
+        Wait.frames(function() MissionSetup.attachMenus() end, 30)
+    end
 end
 
 --- Hooks into Global: deps.newSpawner (Spawner.newSpawner), deps.saveManager (to save the plan with
---- the game), deps.seed (optional: the random seed for a new mission).
+--- the game), deps.seed (optional: the random seed for a new mission), deps.round (optional: the round
+--- it is, for the squads a draw brings in next round).
 function MissionSetup.init(d)
     deps = d or {}
     deps.seed = deps.seed or function() return os.time() end

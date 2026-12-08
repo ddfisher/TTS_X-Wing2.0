@@ -36,7 +36,7 @@ local function table_(rebels)
         ship.setTable("UiData", { init = "init" .. init })
     end
 
-    local world = { spawnLists = {}, ai = {} }
+    local world = { spawnLists = {}, ai = {}, round = 1 }
     local env = TTS.loadGlobal("Test.HotAC.Mission.MissionHost")
     env.SetHotacAI = function(args)
         args.ship.setTable("HotacAI", args.config)
@@ -44,6 +44,7 @@ local function table_(rebels)
     end
     env.MissionSetup.init({
         seed = function() return 4242 end,
+        round = function() return world.round end,
         newSpawner = function(list)
             table.insert(world.spawnLists, list)
             local at = list.spawnCard.getPosition()
@@ -489,6 +490,249 @@ function TestMissionSetup:test_revenge_aces_hunt_the_pilots()
     lu.assertEquals("Rebel 2", world.ai["Ace 1"].hunting)
     lu.assertEquals("Rebel 2", world.ai["Ace 1"].objective)
     lu.assertEquals("Rebel 1", world.ai["Ace 2"].hunting)
+end
+
+-- Scans and draws
+
+--- A piece's right-click item, by its label
+local function menuItem(obj, label)
+    for _, item in ipairs(rawget(obj, "__state").context_menu) do
+        if item.label == label then return item end
+    end
+    return nil
+end
+
+--- The chat, with HOTAC_ECHO set
+local function echo()
+    if os.getenv("HOTAC_ECHO") then for _, m in ipairs(TTS.messages) do print(m.text) end end
+end
+
+--- Puts a ship 2 units (55 mm) east of a piece: at range 1 of it.
+local function beside(ship, piece)
+    local p = piece.getPosition()
+    ship.setPosition({ p.x + 2, p.y, p.z })
+    ship.setRotation({ 0, 0, 0 })
+end
+
+function TestMissionSetup:test_scanning_the_tracking_tokens()
+    local env = table_({ 3, 3 })
+    env.MissionSetup.setUp("needle-haystack")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local token = missionObjects("Tracking token 1")[1]
+    lu.assertEquals("Tracking token 1", token.memo)
+    lu.assertNotNil(menuItem(token, "Scan"))
+    -- no Rebel ship at range 1: nothing happens
+    menuItem(token, "Scan").fn("Red")
+    TTS.settle()
+    lu.assertEquals(1, #TTS.messagesMatching("^HOTAC: No Rebel ship is at range 1 of Tracking token 1%.$"))
+    lu.assertFalse(token.isDestroyed())
+    -- Rebel 1 flies to each and scans it
+    local rebel = shipsNamed("Rebel 1")[1]
+
+    for i = 1, 6 do
+        local t = missionObjects("Tracking token " .. i)[1]
+        beside(rebel, t)
+        menuItem(t, "Scan").fn("Red")
+        TTS.settle()
+        lu.assertTrue(t.isDestroyed(), "Tracking token " .. i .. " taken away")
+    end
+    lu.assertEquals(6, #TTS.messagesMatching("^Rebel 1 scans Tracking token %d: %d+, .*%+1 XP%.$"))
+    for _, name in ipairs({ "Escape Pod", "Container" }) do
+        local piece = missionObjects(name)[1]
+        lu.assertNotNil(piece, name)
+        lu.assertTrue(piece.getLock(), name .. " locked")
+        lu.assertTrue(onBoard(piece))
+    end
+    echo()
+    -- the Phantom squad comes next round
+    lu.assertEquals(2, MissionPlan.squad(plan, "Phantom").arrival)
+    lu.assertEquals(1, #TTS.messagesMatching("^Phantom arrives next round %(round 2%)%.$"))
+    for _, m in ipairs(TTS.messages) do lu.assertTrue(#m.text <= 94, m.text) end
+end
+
+function TestMissionSetup:test_the_rd_station_and_docking_ports()
+    local env, world = table_({ 3, 3, 3, 3, 3 })
+    world.round = 3
+    env.MissionSetup.setUp("cloak-dagger")
+    TTS.settle()
+    local rebel = shipsNamed("Rebel 1")[1]
+    local tokens = 0
+    for i = 1, 10 do
+        local t = missionObjects("Tracking token " .. i)[1]
+        if t then
+            tokens = tokens + 1
+            beside(rebel, t)
+            menuItem(t, "Scan").fn("Blue")
+            TTS.settle()
+            lu.assertTrue(t.isDestroyed())
+        end
+    end
+    lu.assertEquals(10, tokens)
+    lu.assertEquals(1, #TTS.messagesMatching("the R&D Station is found!$"))
+    for _, name in ipairs({ "Command Center", "Sensor Array", "Shield Generator", "Turbolaser Tower 1", "Turbolaser Tower 2" }) do
+        local piece = missionObjects(name)[1]
+        lu.assertNotNil(piece, name)
+        lu.assertTrue(piece.getLock(), name .. " locked")
+        lu.assertStrContains(piece.getDescription(), "Hull")
+    end
+    -- with 5 players, two Docking Ports, each launching a TIE Phantom as an AI ship
+    for n = 1, 2 do
+        lu.assertNotNil(missionObjects("Docking Port Turbolaser " .. n)[1])
+        local ship = shipsNamed("Port " .. n)[1]
+        lu.assertNotNil(ship, "Port " .. n)
+        lu.assertEquals("tie-phantom", world.ai["Port " .. n].card)
+        lu.assertTrue(onBoard(ship))
+        lu.assertEquals(1, #TTS.messagesMatching("^Port " .. n .. " arrives at its Docking Port:$"))
+    end
+    lu.assertNotNil(env.MissionSetup.state().plan.deployed["Port 1"])
+    echo()
+end
+
+function TestMissionSetup:test_finding_and_securing_the_spys_channel()
+    local env, world = table_({ 3, 3 })
+    world.round = 6
+    env.MissionSetup.setUp("secure-holonet")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local spy = nil
+    for _, name in ipairs(plan.draws.channelNames) do
+        local channel = missionObjects(name)[1]
+        lu.assertNotNil(menuItem(channel, "Channel destroyed"), name)
+        menuItem(channel, "Channel disabled").fn("Red")
+        TTS.settle()
+        lu.assertNil(menuItem(channel, "Channel disabled"))
+        if plan.draws.identified then
+            spy = channel
+            break
+        end
+        lu.assertStrContains(channel.getName(), name .. " (channel ")
+        -- greyed out: not the spy's
+        lu.assertEquals(env.MissionSetup.LOOKS.cleared.tint, channel.getColorTint())
+        lu.assertNil(rawget(channel, "__state").highlight)
+    end
+    lu.assertNotNil(spy)
+    lu.assertStrContains(spy.getName(), "(spy's channel)")
+    -- highlighted: the spy's
+    lu.assertEquals(env.MissionSetup.LOOKS.found.tint, spy.getColorTint())
+    lu.assertEquals(env.MissionSetup.LOOKS.found.highlight, rawget(spy, "__state").highlight)
+    lu.assertEquals(7, MissionPlan.squad(plan, "Inspection").arrival)
+    -- the Slicer Techs must be at range 1 to scan it
+    local item = menuItem(spy, "Slicer Techs scan")
+    lu.assertNotNil(item)
+    item.fn("Red")
+    TTS.settle()
+    lu.assertEquals(1, #TTS.messagesMatching("^HOTAC: Slicer Techs isn't at range 1 of "))
+    beside(shipsNamed("Slicer Techs")[1], spy)
+    for _ = 1, 30 do
+        if plan.draws.secured then break end
+        menuItem(spy, "Slicer Techs scan").fn("Red")
+        TTS.settle()
+    end
+    lu.assertTrue(plan.draws.secured)
+    lu.assertEquals(1, #TTS.messagesMatching("the channel is secure!"))
+    lu.assertEquals(env.MissionSetup.LOOKS.secured.highlight, rawget(spy, "__state").highlight)
+    -- highlights aren't saved: a load gives them again
+    spy.highlightOff()
+    env.MissionSetup.restore(TTS.JSON.decode(TTS.JSON.encode(env.MissionSetup.save())))
+    TTS.settle()
+    lu.assertEquals(env.MissionSetup.LOOKS.secured.highlight, rawget(spy, "__state").highlight)
+    lu.assertNil(menuItem(spy, "Slicer Techs scan"))
+    echo()
+end
+
+function TestMissionSetup:test_the_defector_joins_the_rebels()
+    local env, world = table_({ 3, 3, 3, 3 })
+    env.MissionSetup.setUp("defector")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local rebel = shipsNamed("Rebel 1")[1]
+    rebel.setVar("owningPlayer", "Red")
+    local defector = nil
+    for _, name in ipairs(plan.draws.prototypes) do
+        local ship = shipsNamed(name)[1]
+        local items = env.HotacMission_ShipMenu({ ship = ship })
+        lu.assertEquals("Scan", items[1].label)
+        beside(rebel, ship)
+        env.HotacMission_ShipAction({ ship = ship, action = items[1].id, color = "Red" })
+        TTS.settle()
+        if not plan.draws.defector then lu.assertEquals({}, env.HotacMission_ShipMenu({ ship = ship })) end
+        if plan.draws.defector then
+            defector = ship
+            break
+        end
+    end
+    lu.assertNotNil(defector)
+    lu.assertEquals("The Defector", defector.getName())
+    lu.assertNil(defector.getTable("HotacAI"))
+    lu.assertFalse(defector.getVar("isAi"))
+    lu.assertFalse(defector.getLock())
+    lu.assertEquals("Red", defector.getVar("owningPlayer"))
+    lu.assertEquals({ { id = "lost", label = "Destroyed" } }, env.HotacMission_ShipMenu({ ship = defector }))
+    lu.assertEquals(1, #TTS.messagesMatching("^Rebel 1 scans Prototype %d: 1, the Defector! %+1 XP%.$"))
+    for _, name in ipairs(plan.draws.prototypes) do
+        local ship = shipsNamed(name)[1]
+        if ship and ship ~= defector then
+            local ai = ship.getTable("HotacAI")
+            lu.assertEquals("strike", ai.behaviour)
+            lu.assertEquals("The Defector", ai.objective)
+            lu.assertEquals(defector.getGUID(), ai.objectiveGUID)
+            lu.assertNil(ai.formation)
+            lu.assertEquals({}, env.HotacMission_ShipMenu({ ship = ship }))
+        end
+    end
+    -- other squads' ships have no such items
+    lu.assertEquals({}, env.HotacMission_ShipMenu({ ship = shipsNamed("Alpha")[1] }))
+    echo()
+end
+
+function TestMissionSetup:test_a_ships_own_menu_has_the_missions_items()
+    local env = table_({ 3 })
+    env.MissionSetup.setUp("defector")
+    TTS.settle()
+    local ship = shipsNamed("Prototype 1")[1]
+    local script = TTS.loadScript("Ship.CompositeBase", ship)
+    script.finished_setup = true
+    script.isAi = true
+    ship.setTable("Data", { Size = "small" })
+    script.initContextMenu()
+    lu.assertNotNil(menuItem(ship, "AI status"))
+    lu.assertNotNil(menuItem(ship, "Scan"))
+    lu.assertNotNil(menuItem(ship, "Destroyed unscanned"))
+    -- it draws through Global
+    menuItem(ship, "Destroyed unscanned").fn("Red")
+    TTS.settle()
+    lu.assertEquals(1, #TTS.messagesMatching("^Prototype 1 was number %d"))
+    script.initContextMenu()
+    lu.assertNil(menuItem(ship, "Scan"))
+end
+
+function TestMissionSetup:test_the_draws_are_saved_with_the_game()
+    local env = table_({ 3, 3 })
+    env.MissionSetup.setUp("needle-haystack")
+    TTS.settle()
+    local rebel = shipsNamed("Rebel 1")[1]
+    local t1 = missionObjects("Tracking token 1")[1]
+    beside(rebel, t1)
+    menuItem(t1, "Scan").fn("Red")
+    TTS.settle()
+    local saved = TTS.JSON.decode(TTS.JSON.encode(env.MissionSetup.save()))
+    local left = #env.MissionSetup.state().plan.draws.bags.signals
+    -- the menus aren't saved
+    local t2 = missionObjects("Tracking token 2")[1]
+    t2.clearContextMenu()
+    local env2 = TTS.loadGlobal("Test.HotAC.Mission.MissionHost")
+    env2.SetHotacAI = function() end
+    env2.MissionSetup.init({ newSpawner = function(list) Wait.frames(function() list.onComplete({}) end, 1) end })
+    env2.MissionSetup.restore(saved)
+    TTS.settle()
+    lu.assertEquals(left, #env2.MissionSetup.state().plan.draws.bags.signals)
+    lu.assertNotNil(menuItem(t2, "Scan"))
+    beside(rebel, t2)
+    menuItem(t2, "Scan").fn("Red")
+    TTS.settle()
+    lu.assertEquals(left - 1, #env2.MissionSetup.state().plan.draws.bags.signals)
+    lu.assertTrue(t2.isDestroyed())
 end
 
 return { TestMissionSetup = TestMissionSetup }

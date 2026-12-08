@@ -9,6 +9,21 @@ __XW_Ship = true
 interactable = false
 isHiding = false
 
+-- A HOTAC mission's own items for this ship (scanning a Prototype TIE Defender in Defector): Global's
+-- mission setup says which (HotacMission_ShipMenu) and does them (HotacMission_ShipAction).
+local function addMissionItem(item)
+    self.addContextMenuItem(item.label, function(color)
+        Global.call("HotacMission_ShipAction", { ship = self, action = item.id, color = color })
+    end, false)
+end
+
+local function addMissionMenu()
+    local ok, items = pcall(function() return Global.call("HotacMission_ShipMenu", { ship = self }) end)
+    if ok and type(items) == "table" then
+        for _, item in ipairs(items) do addMissionItem(item) end
+    end
+end
+
 function initContextMenu()
     self.clearContextMenu()
     if finished_setup then
@@ -65,6 +80,7 @@ function initContextMenu()
                     function(argument) Global.call("AIBreakFormation", { ['ship'] = self }) end,
                     false)
             end
+            addMissionMenu()
         end
     else
         self.addContextMenuItem("Next Texture", NextTexture, true)

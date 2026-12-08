@@ -422,7 +422,7 @@ Object.__index = function(handle, key)
         or key == "tooltip" or key == "spawning" or key == "resting" or key == "script_state"
         or key == "held_by_color" or key == "drag_selectable" or key == "hide_when_face_down"
         or key == "is_face_down" or key == "use_gravity" or key == "use_snap_points"
-        or key == "max_typed_number" or key == "UI" or key == "value" then
+        or key == "max_typed_number" or key == "UI" or key == "value" or key == "memo" then
         return obj[key]
     end
     if key == "Book" then
@@ -466,8 +466,8 @@ function O.getLock(o) return o.locked end
 function O.setLock(o, l) o.locked = l; return true end
 function O.lock(o) o.locked = true; return true end
 function O.unlock(o) o.locked = false; return true end
-function O.highlightOn() return true end
-function O.highlightOff() return true end
+function O.highlightOn(o, c) o.highlight = c; return true end
+function O.highlightOff(o) o.highlight = nil; return true end
 function O.setColorTint(o, c) o.tint = c; return true end
 function O.getColorTint(o) return o.tint or Color(1, 1, 1) end
 function O.addTag(o, t) o.tags[t] = true; return true end

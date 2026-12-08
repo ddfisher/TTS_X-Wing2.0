@@ -4423,6 +4423,15 @@ return {
       victory = "\"We've recovered the crew, but now we've got a new problem - a cloaked Imperial fighter.\" +\"Bait\"",
       defeat = "\"Our supply lines are struggling, but now we've discovered a bigger threat to the Alliance.\" +\"Bait\"",
       random = "cloud-tracking-tokens",
+      draws = "escape-pod",
+      bags = {
+        [1] = { signals = { 1, 9, 10, 11, 12 } },
+        [2] = { signals = { 1, 2, 9, 10, 11, 12 } },
+        [3] = { signals = { 1, 2, 3, 9, 10, 11, 12 } },
+        [4] = { signals = { 1, 2, 3, 4, 9, 10, 11, 12 } },
+        [5] = { signals = { 1, 2, 3, 4, 5, 9, 10, 11, 12 } },
+        [6] = { signals = { 1, 2, 3, 4, 5, 6, 9, 10, 11, 12 } },
+      },
       pieces = {
         [1] = {
           {
@@ -4889,6 +4898,15 @@ return {
       victory = "\"The Empire's R&D station is history, and the cloaking device with it. Exceptional flying Pilots!\" +1 Rebel Victory Point. +\"Revenge\". Remove all TIE Phantoms from the Imperial Pilot deck.",
       defeat = "\"All forces retreat! We're going to need an answer to the TIE Phantom if our fighters hope to ever win a dogfight again.\" +1 Imperial Victory Point. Each player loses their most expensive upgrade.",
       random = "cloud-tracking-tokens",
+      draws = "rd-station",
+      bags = {
+        [1] = { signals = { 1, 2, 3, 4, 5, 6, 7, 10, 11, 12 } },
+        [2] = { signals = { 1, 2, 3, 4, 5, 6, 7, 10, 11, 12 } },
+        [3] = { signals = { 1, 2, 3, 4, 5, 6, 7, 10, 11, 12 } },
+        [4] = { signals = { 1, 2, 3, 4, 5, 6, 7, 10, 11, 12 } },
+        [5] = { signals = { 1, 2, 3, 4, 5, 6, 7, 10, 11, 12 } },
+        [6] = { signals = { 1, 2, 3, 4, 5, 6, 7, 10, 11, 12 } },
+      },
       pieces = { [1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}, [6] = {} },
     },
     {
@@ -5117,6 +5135,15 @@ return {
       },
       victory = "\"Thanks to our Slicer Techs, the spy's transmissions are now secure. We should have more intel for you shortly.\" +\"Defector\"",
       defeat = "\"The Empire has scrambled their local holonet protocols; Our spy is safe for now, but we'll have to start over.\" Reshuffle.",
+      draws = "holonet",
+      bags = {
+        [1] = { holonet = { 1, 10, 11, 12 } },
+        [2] = { holonet = { 1, 2, 10, 11, 12 } },
+        [3] = { holonet = { 1, 2, 3, 10, 11, 12 } },
+        [4] = { holonet = { 1, 2, 3, 4, 10, 11, 12 } },
+        [5] = { holonet = { 1, 2, 3, 4, 5, 10, 11, 12 } },
+        [6] = { holonet = { 1, 2, 3, 4, 5, 6, 10, 11, 12 } },
+      },
       pieces = {
         [1] = {
           {
@@ -5830,6 +5857,15 @@ return {
       },
       victory = "\"We've captured a TIE Defender! We may be able to adapt some of this ship's advanced weapons technology.\" +\"Pride of the Empire\"",
       defeat = "\"The Defector is dead, and took the secrets of the prototype TIE Defender with her. All of this effort has been a waste.\" +1 Imperial Victory Point.",
+      draws = "defector",
+      bags = {
+        [1] = { defector = { 1 } },
+        [2] = { defector = { 1, 2 } },
+        [3] = { defector = { 1, 2 } },
+        [4] = { defector = { 1, 2, 3 } },
+        [5] = { defector = { 1, 2, 3 } },
+        [6] = { defector = { 1, 2, 3, 4 } },
+      },
       pieces = { [1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}, [6] = {} },
     },
     {
@@ -8113,6 +8149,16 @@ return {
     { id = "tie-interceptor", name = "TIE Interceptor", ship = "TIE Interceptor", size = "small" },
     { id = "tie-phantom", name = "TIE/ph Phantom", ship = "TIE Phantom", size = "small" },
     { id = "vt-49", name = "VT-49 Decimator", ship = "VT-49 Decimator", size = "large" },
+  },
+  emplacements = {
+    turbolaser = { name = "Turbolaser Tower", hull = 5, shields = 0, agility = 0 },
+    shield = { name = "Shield Generator", hull = 2, shields = 3, agility = 0 },
+    fuel = { name = "Fuel Tank", hull = 3, shields = 0, agility = 0 },
+    sensor = { name = "Sensor Array", hull = 5, shields = 0, agility = 0 },
+    command = { name = "Command Center", hull = 5, shields = 0, agility = 0 },
+    cargo = { name = "Cargo Container", hull = 5, shields = 0, agility = 0 },
+    beacon = { name = "Sensor Beacon", hull = 2, shields = 0, agility = 3 },
+    relay = { name = "Satellite Relay", hull = 3, shields = 0, agility = 2 },
   },
   shapes = {
     asteroid = {

@@ -23,12 +23,34 @@ are read there. The chat gets only the mission's title, each squad as it arrives
 its HOTAC pilot card's Initiative and abilities) and the rounds the reinforcements arrive, in short lines. The panel says what a setup is doing while it
 runs. The plan is saved with the game.
 
+## Scans and draws
+
+Four missions draw number tokens from a bag (`MissionDraws.lua`, a port of the engine's mission
+scripts). The pieces they act on get right-click items that check range, draw, say the number in
+chat and carry out what it means:
+
+| Mission | Right-click on | What a draw does |
+| --- | --- | --- |
+| Needle in a Haystack | a tracking token: **Scan** (a Rebel ship at range 1) | 12 puts down the Escape Pod, and the Phantom squad is due next round; 11 the Container |
+| Cloak and Dagger | a tracking token: **Scan** | once 10, 11 and 12 are all out, the R&D Station's five emplacements go down there; 1-3 (with 4-6 players) a Docking Port: a Turbolaser and a TIE Phantom, brought in at once |
+| Secure the Holonet Receiver | a Satellite Relay or Sensor Array: **Channel disabled** / **Channel destroyed**; on the spy's channel, **Slicer Techs scan** (the Slicer Techs at range 1) | a 12 for a disabled channel marks the spy's (the Inspection squad is due next round); the Slicer Techs draw until the 12 secures it |
+| Defector | a Prototype TIE Defender: **Scan** / **Destroyed unscanned** | 1 is the Defector: she stops being an AI ship (unlocked, the clicking player's), and the other Prototypes strike at her; her own **Destroyed** item then fails the mission |
+
+A holonet channel that has been drawn for is greyed out if it isn't the spy's, and the spy's is
+tinted and highlighted gold (green once secured); a destroyed one goes dark.
+
+The scanner is the clicking player's ship if it's at range 1, else the nearest Rebel ship that is.
+"Next round" is the AI's round (the Turn Marker's). The bags come from the engine (`bags` in
+`MissionData.lua`); the state is saved with the plan, and the items are given again when a save loads.
+A ship's items come from its own menu: `Ship/CompositeBase.lua` asks `HotacMission_ShipMenu`.
+
 ## Where things come from
 
 | Module | What it does |
 | --- | --- |
 | `MissionData.lua` | The missions, the Imperial pilot deck and the obstacle outlines, generated from the [xwing-hotac](https://github.com/ddfisher/xwing-hotac) play engine. Don't edit it: regenerate it. |
 | `MissionPlan.lua` | A mission's setup as plain data: squads, obstacle layout, pieces, deployment. Pure Lua. |
+| `MissionDraws.lua` | The missions' number bags and what scanning and drawing does, as plain data for `MissionSetup` to carry out. Pure Lua. |
 | `Squads.lua`, `ObstacleLayout.lua`, `Geometry.lua`, `Random.lua` | Ports of the engine's squad building, formations and obstacle layout. Pure Lua. |
 | `Board.lua`, `Pieces.lua` | The board's place on the table, and which TTS piece or X-Wing pilot stands for what. |
 | `MissionSetup.lua` | The TTS side: the panel, spawning and placing, saving. |
