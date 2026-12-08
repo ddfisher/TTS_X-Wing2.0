@@ -38,6 +38,20 @@ function T:test_remaining_skips_activated_ships()
     lu.assertEquals(ids(A.remaining(SHIPS, { b = true, e = true })), { 'a', 'd', 'c' })
 end
 
+function T:test_engagement_is_highest_initiative_first_then_number()
+    lu.assertEquals(ids(A.engageOrder(SHIPS)), { 'c', 'e', 'b', 'a', 'd' })
+    local init, step = A.nextEngageStep(SHIPS, {})
+    lu.assertEquals(init, 4)
+    lu.assertEquals(ids(step), { 'c' })
+    init, step = A.nextEngageStep(SHIPS, { c = true, e = true })
+    lu.assertEquals(init, 1)
+    lu.assertEquals(ids(step), { 'b', 'a', 'd' })
+    lu.assertEquals(ids(A.engageRemaining(SHIPS, { c = true, a = true })), { 'e', 'b', 'd' })
+    init, step = A.nextEngageStep(SHIPS, { a = true, b = true, c = true, d = true, e = true })
+    lu.assertNil(init)
+    lu.assertEquals(step, {})
+end
+
 function T:test_number_from_name()
     lu.assertEquals(A.numberFromName('Alpha 3'), 3)
     lu.assertEquals(A.numberFromName('TIE Fighter #12'), 12)

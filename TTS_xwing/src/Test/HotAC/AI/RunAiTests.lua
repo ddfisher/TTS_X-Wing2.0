@@ -13,6 +13,7 @@ local specs = {
     "Test.HotAC.AI.AiActivation_spec",
     "Test.HotAC.AI.AiBehaviour_spec",
     "Test.HotAC.AI.AiTargeting_spec",
+    "Test.HotAC.AI.AiAttack_spec",
     "Test.HotAC.AI.AiController_spec",
     -- needs the offline TTS harness (Test/Offline); returns no tests without it
     "Test.HotAC.AI.AiGlobal_spec",

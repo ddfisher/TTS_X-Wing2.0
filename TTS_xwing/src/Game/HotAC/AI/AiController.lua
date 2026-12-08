@@ -48,7 +48,7 @@ C.new = function(world, state)
 end
 
 C.newState = function()
-    return { round = 1, activated = {}, formations = {}, deviated = {}, escaped = {} }
+    return { round = 1, activated = {}, engaged = {}, formations = {}, deviated = {}, escaped = {} }
 end
 
 local function say(self, text)
@@ -98,9 +98,27 @@ function C:remaining()
     return ships
 end
 
+-- The next Engagement step's ships, in the order they attack, and that Initiative
+function C:nextEngageStep()
+    self.state.engaged = self.state.engaged or {}
+    local init, step = A.nextEngageStep(self:shipsInPlay(), self.state.engaged)
+    local ships = {}
+    for _, o in ipairs(step) do table.insert(ships, o.ship) end
+    return ships, init
+end
+
+-- Every AI ship still to engage this round, in order
+function C:engageRemaining()
+    self.state.engaged = self.state.engaged or {}
+    local ships = {}
+    for _, o in ipairs(A.engageRemaining(self:shipsInPlay(), self.state.engaged)) do table.insert(ships, o.ship) end
+    return ships
+end
+
 function C:newRound()
     self.state.round = (self.state.round or 1) + 1
     self.state.activated = {}
+    self.state.engaged = {}
     return self.state.round
 end
 

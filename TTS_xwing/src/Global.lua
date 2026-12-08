@@ -124,6 +124,7 @@ local AiController = require("Game.HotAC.AI.AiController")
 local AiBehaviour = require("Game.HotAC.AI.AiBehaviour")
 local AiGeometry = require("Game.HotAC.AI.AiGeometry")
 local AiTargeting = require("Game.HotAC.AI.AiTargeting")
+local AiAttack = require("Game.HotAC.AI.AiAttack")
 
 -- Dice control and dice_statistics
 local DiceControlModule = require("Game.Component.Dice.DiceControl")
@@ -511,6 +512,10 @@ AIModule.EnableAI = function(ship, command)
             function(argument)
                 Global.call("PerformAIManeuver", { ['ship'] = ship, ['take_action'] = false })
             end, false)
+        ship.AddContextMenuItem("AI attack now",
+            function(argument)
+                Global.call("AIAttack", { ['ship'] = ship })
+            end, false)
         ship.AddContextMenuItem("AI status",
             function(argument)
                 Global.call("AIShowStatus", { ['ship'] = ship })
@@ -879,6 +884,7 @@ world.info = function(ship)
     local info = {
         id = guid,
         name = ship.getName(),
+        shipId = data.shipId,
         pose = { x = igu2mm(pos[1]), z = igu2mm(pos[3]), rot = rot[2] },
         size = data.Size or 'small',
         moveSet = data.moveSet or {},
@@ -1428,8 +1434,286 @@ function AIShowStatus(args)
     local ship = args.ship
     local info = { config = ship.getTable('HotacAI') or {}, strikeTargets = ship.getTable('StrikeTargets') }
     local activated = AIModule.state.activated[ship.getGUID()] and 'has activated' or 'has not activated'
-    aiSay(string.format('%s: %s; %s this round (round %d).', ship.getName(),
-        AiBehaviour.describe(info.config, info.strikeTargets), activated, AIModule.state.round or 1))
+    local engaged = (AIModule.state.engaged or {})[ship.getGUID()] and 'has attacked' or 'has not attacked'
+    aiSay(string.format('%s: %s; %s and %s this round (round %d).', ship.getName(),
+        AiBehaviour.describe(info.config, info.strikeTargets), activated, engaged, AIModule.state.round or 1))
+end
+
+--[[ AI attacks
+
+In the Engagement Phase each AI ship attacks the target its statcard picks,
+with its best weapon, and rolls its attack dice spending its lock, focus and
+calculate tokens to make the most of them (Campaign Book p22), as the
+xwing-hotac play engine does. The rules are in Game/HotAC/AI/AiAttack.lua; here
+is how they see the table, and carrying out the attack: the tokens it spends
+come off the table, its ordnance's charges are counted, and the chat says what
+it rolled and how many defense dice the defender rolls. The players roll the
+defender's dice and deal its damage as usual.
+
+Entry points:
+    AIAttackNextInitiative(): every AI ship at the next Initiative, highest first
+    AIAttackAll(): every AI ship still to attack this round
+    AIAttack({ship}): one ship (its context menu)
+]]
+
+world.attackTokens = function(ship)
+    local function count(name)
+        return TokenModule.GetShipTokenCount(ship, name)
+    end
+    return {
+        focus = count('Focus'),
+        calculate = count('Calculate'),
+        deplete = count('Deplete'),
+        disarm = count('Disarm'),
+        cloak = count('Cloak'),
+    }
+end
+
+-- The ArcCheck arcs a weapon fires from
+AIModule.WEAPON_ARCS = {
+    front = { 'front' },
+    rear = { 'back' },
+    fullfront = { 'fullfront' },
+    -- the bullseye is inside the front arc: AiAttack keeps only targets in the bullseye
+    bullseye = { 'front' },
+    left = { 'left' },
+    right = { 'right' },
+}
+
+AIModule.WeaponArcs = function(ship, weapon)
+    if weapon.arc == 'turret' or weapon.arc == 'doubleturret' then
+        -- where its arc indicator points now
+        local ok, arcs = pcall(function() return ship.call('GetAllTurretArcs') end)
+        if ok and type(arcs) == 'table' and #arcs > 0 then
+            return arcs
+        end
+        return { 'front' }
+    end
+    return AIModule.WEAPON_ARCS[weapon.arc] or { 'front' }
+end
+
+-- The enemy ships in a weapon's arc, with the range and obstruction of the attack
+world.attackTargets = function(ship, weapon)
+    local me = world.info(ship)
+    local out = {}
+    local targets = ArcCheck.GetTargetsInRelationToArc(ship, AIModule.WeaponArcs(ship, weapon), nil, weapon.maxRange)
+    for _, t in ipairs(targets) do
+        if t.in_arc and t.closest ~= nil then
+            local it = world.info(t.ship)
+            local length = igu2mm(t.closest.length)
+            table.insert(out, {
+                ship = t.ship,
+                id = it.id,
+                name = it.name,
+                shipId = it.shipId,
+                -- touching: range 0, which no weapon reaches
+                range = (length <= 0.5) and 0 or t.closest.range,
+                -- of two equally short lines the attacker measures along the clear one (RR Obstructed)
+                obstructed = t.obstructed == 'obstructed' or t.obstructed == 'likely_obstructed',
+                bullseye = t.bullseye == true,
+                distance = length,
+                angle = AiGeometry.bearing(me.pose, it.pose),
+            })
+        end
+    end
+    return out
+end
+
+world.hasLock = function(ship, target)
+    local ok, locked = pcall(AIModule.HasTargetLockOnShip, ship, target)
+    return ok and locked == true
+end
+
+-- A ship on an asteroid can't attack
+world.onAsteroid = function(ship)
+    local here = { pos = ship.getPosition(), rot = ship.getRotation() }
+    for _, obj in ipairs(MoveModule.CheckMineAndObstacleCollisions(ship, here, false, nil) or {}) do
+        if obj.getName():find('Asteroid') then
+            return true
+        end
+    end
+    return false
+end
+
+world.random = function(n)
+    return math.random(n)
+end
+
+-- The lock token the AI ship has on a target
+AIModule.LockToken = function(locking_ship, locked_ship)
+    for _, token in pairs(locked_ship.call("GetTokens", { type = "targetLock" }) or {}) do
+        if token.GetName() == locking_ship.GetName() then
+            return token
+        end
+    end
+    return nil
+end
+
+-- Takes the tokens and the charge the attack spent off the table
+AIModule.SpendForAttack = function(ship, plan)
+    local owner = ship.getVar('owningPlayer')
+    local function shed(name, n)
+        for _ = 1, n do
+            DialModule.PerformAction(ship, name, owner, { ['remove'] = true })
+        end
+    end
+    shed('Focus', plan.spend.focus)
+    shed('Calculate', plan.spend.calculate)
+    if plan.spend.deplete then
+        shed('Deplete', 1)
+    end
+    if plan.spend.lock then
+        local token = AIModule.LockToken(ship, plan.target)
+        if token ~= nil then
+            TokenModule.UnAssignToken(token)
+            token.destruct()
+        end
+    end
+    if plan.spend.charge then
+        local config = ship.getTable('HotacAI') or {}
+        for _, entry in ipairs(config.weapons or {}) do
+            if entry.name == plan.weapon.name then
+                entry.charges = math.max(0, (entry.charges or entry.max or 1) - 1)
+                plan.chargesLeft = entry.charges
+            end
+        end
+        world.setConfig(ship, config)
+    end
+end
+
+-- What a weapon's card does that the players resolve, for the chat
+AIModule.WeaponEffectText = function(plan)
+    local w, name = plan.weapon, plan.targetName
+    if w.effect == 'ion' then
+        return string.format('%s: if it hits, %s suffers 1 hit and gains an ion token for each other uncancelled hit or crit.', w.name, name)
+    elseif w.effect == 'critsFirst' then
+        return string.format('%s: evade results cancel crits before hits, and if it hits %s also loses 1 shield.', w.name, name)
+    elseif w.note then
+        return w.name .. ': ' .. w.note .. '.'
+    end
+    return nil
+end
+
+local function plural(n, one, many)
+    return string.format('%d %s', n, n == 1 and one or (many or one .. 's'))
+end
+
+-- One AI ship's attack (p22 step 4). Returns the plan, or nil if it doesn't attack.
+AIModule.Attack = function(ship)
+    AIModule.ClearCache()
+    AIModule.state.engaged = AIModule.state.engaged or {}
+    AIModule.state.engaged[ship.getGUID()] = true
+    local plan, why = AiAttack.plan(world, ship)
+    if plan == nil then
+        aiSay(why)
+        AIModule.ClearCache()
+        return nil
+    end
+    AIModule.SpendForAttack(ship, plan)
+
+    local where = 'at range ' .. plan.range
+    if plan.obstructed then
+        where = where .. ', obstructed'
+    end
+    aiSay(string.format('%s attacks %s (%s) with its %s %s.', ship.getName(), plan.targetName, plan.why, plan.weapon.name, where))
+    local count = plural(plan.count, 'attack die', 'attack dice')
+    if #plan.countNotes > 0 then
+        count = count .. ' (' .. table.concat(plan.countNotes, ', ') .. ')'
+    end
+    aiSay(string.format('  Rolls %s: %s', count, #plan.rolled > 0 and table.concat(plan.rolled, ' ') or 'nothing'))
+    for _, note in ipairs(plan.notes) do
+        aiSay('  ' .. note:sub(1, 1):upper() .. note:sub(2))
+    end
+    if plan.chargesLeft ~= nil then
+        aiSay(string.format('  Spends 1 charge of %s (%d left).', plan.weapon.name, plan.chargesLeft))
+    end
+
+    local result = {}
+    if plan.hits > 0 then table.insert(result, plural(plan.hits, 'hit')) end
+    if plan.crits > 0 then table.insert(result, plural(plan.crits, 'crit')) end
+    if #result == 0 then
+        aiSay('  Result: no hits. The attack misses.')
+    else
+        local defense
+        if plan.defense.dice ~= nil then
+            defense = string.format('%s rolls %s (%s)', plan.targetName, plural(plan.defense.dice, 'defense die', 'defense dice'),
+                table.concat(plan.defense.parts, ', '))
+        elseif plan.defense.extra > 0 then
+            defense = string.format('%s rolls its agility in defense dice, %s', plan.targetName, table.concat(plan.defense.parts, ', '))
+        else
+            defense = string.format('%s rolls its agility in defense dice', plan.targetName)
+        end
+        aiSay(string.format('  Result: %s. %s.', table.concat(result, ' and '), defense))
+        local effect = AIModule.WeaponEffectText(plan)
+        if effect then
+            aiSay('  ' .. effect)
+        end
+    end
+    AIModule.ClearCache()
+    return plan
+end
+
+function AIAttack(args)
+    if AIModule.sequence.running or AIModule.current_move.in_progress then
+        aiSay('The AI is still activating; wait for it to finish.')
+        return
+    end
+    AIModule.Attack(args.ship)
+end
+
+-- The Engagement Phase: the AI ships at the next Initiative (highest first), or all of them
+AIModule.StartEngagement = function(all)
+    if AIModule.sequence.running or AIModule.current_move.in_progress then
+        aiSay('The AI is still activating; wait for it to finish.')
+        return
+    end
+    AIModule.ClearCache()
+    local ctl = AIModule.Controller()
+    local ships, init
+    if all then
+        ships = ctl:engageRemaining()
+    else
+        ships, init = ctl:nextEngageStep()
+    end
+    if #ships == 0 then
+        if #ctl:shipsInPlay() == 0 then
+            aiSay('There are no AI ships in play. (Type "ai" in a ship\'s description to make it an AI ship.)')
+        else
+            aiSay('Every AI ship has attacked this round. "AI: activate next Initiative" starts the next round.')
+        end
+        return
+    end
+    local names = {}
+    for _, s in ipairs(ships) do table.insert(names, s.getName()) end
+    if all then
+        aiSay('AI engagement: ' .. table.concat(names, ', '))
+    else
+        aiSay(string.format('AI engagement, Initiative %d: %s', init, table.concat(names, ', ')))
+    end
+    for _, ship in ipairs(ships) do
+        if ship ~= nil and not ship.isDestroyed() then
+            AIModule.Attack(ship)
+        end
+    end
+    AIModule.ClearCache()
+    local _, nextInit = AIModule.Controller():nextEngageStep()
+    if all or nextInit == nil then
+        aiSay('Every AI ship has attacked this round. Rebels still to attack go now.')
+    elseif init == nextInit + 1 then
+        aiSay(string.format('AI Initiative %d has attacked. Rebels at Initiative %d attack now; then attack with the AI again (next: Initiative %d).',
+            init, init, nextInit))
+    else
+        aiSay(string.format('AI Initiative %d has attacked. Rebels at Initiative %d to %d attack now; then attack with the AI again (next: Initiative %d).',
+            init, init, nextInit + 1, nextInit))
+    end
+end
+
+function AIAttackNextInitiative()
+    AIModule.StartEngagement(false)
+end
+
+function AIAttackAll()
+    AIModule.StartEngagement(true)
 end
 
 -- "ai attack", "ai flee north", "ai escort Shuttle" ... typed in a ship's description
@@ -1469,6 +1753,8 @@ AIModule.onLoad = function()
     addContextMenuItem('AI: activate next Initiative', function() AIActivateNextInitiative() end, false)
     addContextMenuItem('AI: activate all', function() AIActivateAll() end, false)
     addContextMenuItem('AI: new round', function() AINewRound() end, false)
+    addContextMenuItem('AI: attack next Initiative', function() AIAttackNextInitiative() end, false)
+    addContextMenuItem('AI: attack all', function() AIAttackAll() end, false)
 end
 EventSub.Register('onLoad', AIModule.onLoad)
 

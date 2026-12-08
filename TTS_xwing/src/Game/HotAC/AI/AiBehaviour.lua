@@ -21,12 +21,15 @@
 --     fleeTo = name or GUID of an object to flee toward,
 --     formation = id shared by the ships flying together,
 --     number = the number on its base (activation order within an Initiative),
---     init = its Initiative, squad = its squad's name, ... }
+--     init = its Initiative, squad = its squad's name,
+--     weapons = { { name, charges, max } }: the ordnance and cannons its
+--       Imperial pilot card gives it (AiWeapons.ORDNANCE), with charges left, ... }
 --
 -- Pure Lua, no TTS calls.
 -- ~~~~~~
 
 local G = require("Game.HotAC.AI.AiGeometry")
+local W = require("Game.HotAC.AI.AiWeapons")
 
 local B = {}
 
@@ -106,12 +109,14 @@ B.describe = function(config, strikeTargets)
     end
     if config and config.formation then table.insert(parts, 'formation ' .. tostring(config.formation)) end
     if config and config.number then table.insert(parts, 'number ' .. tostring(config.number)) end
+    if config and config.weapons and #config.weapons > 0 then table.insert(parts, 'weapons: ' .. W.describe(config.weapons)) end
     return table.concat(parts, ', ')
 end
 
 -- Applies an "ai ..." command typed into a ship's description:
 --   ai attack | ai strike <names> | ai escort <name> | ai flee [edge or name]
 --   ai formation <id> | ai formation none | ai number <n> | ai status
+--   ai weapon <card> [charges] | ai weapon none
 -- Returns the new settings and a message, or nil and an error.
 B.applyCommand = function(config, cmd)
     local rest = trim(cmd):match('^[aA][iI]%s+(.*)$')
@@ -143,10 +148,14 @@ B.applyCommand = function(config, cmd)
         local n = tonumber(arg)
         if not n then return nil, 'ai number needs a number' end
         out.number = n
+    elseif word == 'weapon' or word == 'weapons' then
+        local weapons, err = W.applyCommand(out.weapons, arg)
+        if not weapons then return nil, err end
+        out.weapons = #weapons > 0 and weapons or nil
     elseif word == 'status' then
         return out, nil
     else
-        return nil, 'unknown ai command "' .. word .. '" (attack, strike, escort, flee, formation, number, status)'
+        return nil, 'unknown ai command "' .. word .. '" (attack, strike, escort, flee, formation, number, weapon, status)'
     end
     return out, nil
 end
