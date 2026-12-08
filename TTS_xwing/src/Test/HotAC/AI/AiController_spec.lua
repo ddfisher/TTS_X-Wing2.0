@@ -217,7 +217,8 @@ function T:test_formation_shares_the_leaders_target_and_maneuver()
     lu.assertEquals(p2.move, 's2')
     lu.assertEquals(p2.target, x)
     lu.assertEquals(w.rolled, 1) -- it didn't roll
-    lu.assertStrContains(table.concat(p2.notes, '; '), "flies its formation's maneuver")
+    lu.assertTrue(p2.inFormation)
+    lu.assertEquals(p2.notes, {})
     lu.assertEquals(p2.goal, { verb = 'targets', name = 'X-Wing' })
     -- the table roll is detail for debugging, not for the chat
     lu.assertStrContains(table.concat(p1.debug, '; '), 'table, rolled')

@@ -31,9 +31,9 @@ Right-click an AI ship for:
   automatically; damage isn't.
 
 The chat gives one line per AI ship: its name, behaviour and formation, what
-it's after (its target, in red), and anything players should know, such as
-flying its formation's maneuver, swerving round an obstacle or keeping to the
-board. To also see how it chose (arcs, ranges, tables and rolls), the host
+it's after in red (its target, or "flies in formation" for a ship flying its
+formation's maneuver), and anything players should know, such as swerving
+round an obstacle or keeping to the board. To also see how it chose (arcs, ranges, tables and rolls), the host
 can type `/execute AIModule.verbose = true` in the chat.
 
 ## Setting a ship's behaviour

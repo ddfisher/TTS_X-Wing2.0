@@ -42,7 +42,7 @@ AnnModule.Announce = function(info, target, shipPrefix)
         else
             local coltype = nil
             if info.friendlyCollission then
-                coltype = "[ff2222]friendly[ffb219]"
+                coltype = "friendly"
             else
                 coltype = "[2222ff]only enemy[ffb219]"
             end
