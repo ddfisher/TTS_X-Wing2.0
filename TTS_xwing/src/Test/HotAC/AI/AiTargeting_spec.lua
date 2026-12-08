@@ -24,4 +24,15 @@ function T:test_touching_targets_are_ignored_unless_nothing_else_is_in_range()
     lu.assertNil(T0.nearest({}))
 end
 
+function T:test_many_targets_at_chained_similar_distances_sort_without_error()
+    -- 4mm apart each: neighbours are "similar", the ends aren't, so this isn't a strict order
+    local cands = {}
+    for i = 1, 12 do
+        table.insert(cands, { id = 'c' .. i, range = 2, distance = 100 + 4 * i, angle = (i * 37) % 90 })
+    end
+    local sorted = T0.sortNearest(cands)
+    lu.assertEquals(#sorted, 12)
+    lu.assertNotNil(T0.nearest(cands))
+end
+
 return { TestAiTargeting = T }

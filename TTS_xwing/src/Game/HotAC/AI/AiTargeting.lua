@@ -23,10 +23,19 @@ T.nearerThan = function(a, b)
     return tostring(a.id) < tostring(b.id)
 end
 
+-- Nearest first. (Picking the nearest each time, rather than table.sort with
+-- nearerThan, which isn't a strict order: "similar" doesn't chain, and Lua's
+-- sort can fail on that.)
 T.sortNearest = function(cands)
-    local out = {}
-    for _, c in ipairs(cands) do table.insert(out, c) end
-    table.sort(out, T.nearerThan)
+    local rest, out = {}, {}
+    for _, c in ipairs(cands) do table.insert(rest, c) end
+    while #rest > 0 do
+        local bi = 1
+        for i = 2, #rest do
+            if T.nearerThan(rest[i], rest[bi]) and not T.nearerThan(rest[bi], rest[i]) then bi = i end
+        end
+        table.insert(out, table.remove(rest, bi))
+    end
     return out
 end
 

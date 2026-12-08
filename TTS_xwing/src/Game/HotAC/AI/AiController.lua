@@ -163,7 +163,8 @@ function C:fleeDestination(ship, info)
     end
     if not board then return nil end
     local edge = B.fleeEdge(cfg) or G.nearestEdge(info.pose, board)
-    return { point = G.edgePoint(info.pose, edge, board), edge = edge, onEdge = true, goal = { verb = 'flees to', name = 'the ' .. G.EDGE_NAMES[edge] .. ' edge' } }
+    -- with no edge of its own it heads for the nearest, but may leave by any (movement.ts aiAdjust)
+    return { point = G.edgePoint(info.pose, edge, board), edge = edge, onEdge = true, anyEdge = B.fleeEdge(cfg) == nil, goal = { verb = 'flees to', name = 'the ' .. G.EDGE_NAMES[edge] .. ' edge' } }
 end
 
 -- The maneuver toward a point (a Flee AI's edge or escape point, a Strike objective that isn't a ship)
@@ -194,7 +195,7 @@ function C:choose(ship, info, behaviour, stressed, beh, notes, debug)
             table.insert(notes, 'no HotAC play mat to find the board edges: flies as Attack AI')
         else
             local code = self:pointManeuver(ship, info, dest, true, stressed, beh, debug)
-            return { move = code, point = dest.point, edge = dest.edge, fleeing = true, goal = dest.goal }
+            return { move = code, point = dest.point, edge = dest.edge, fleeing = true, anyEdge = dest.anyEdge, goal = dest.goal }
         end
     end
     if behaviour == 'strike' then
@@ -315,6 +316,7 @@ function C:plan(ship)
     end
     plan.target, plan.point, plan.fleeing, plan.goal = choice.target, choice.point, choice.fleeing, choice.goal
     plan.exitEdge = choice.fleeing and choice.edge or nil
+    plan.anyEdge = choice.fleeing and choice.anyEdge or nil
     local move = choice.move
 
     if not ionised then
@@ -325,7 +327,7 @@ function C:plan(ship)
             if not board then return true end
             local fp = world.finalPose(ship, code)
             if not G.offBoard(fp, info.size, board) then return true end
-            return plan.exitEdge ~= nil and G.edgeCrossed(fp, board) == plan.exitEdge
+            return plan.exitEdge ~= nil and (plan.anyEdge or G.edgeCrossed(fp, board) == plan.exitEdge)
         end
         local note
         move, note = M.keepOnBoard(move, dial, stays)
@@ -340,7 +342,9 @@ function C:plan(ship)
             local fp = world.finalPose(ship, code)
             return math.sqrt((fp.x - aim.x) ^ 2 + (fp.z - aim.z) ^ 2)
         end
+        -- obstacles it swerves for (not gas clouds, p32)
         local function hits(code)
+            if world.blocksMove then return world.blocksMove(ship, code) end
             return world.hitsObstacle(ship, code) ~= nil
         end
         move, note = M.swerve(move, dial, hits, stays, aim and distance or nil, world.startsOnObstacle(ship))
@@ -350,7 +354,9 @@ function C:plan(ship)
             or (beh.special_move_difficulties and beh.special_move_difficulties[move]) or 'w'
         if board and plan.exitEdge then
             local fp = world.finalPose(ship, move)
-            if G.offBoard(fp, info.size, board) then plan.escapes = plan.exitEdge end
+            if G.offBoard(fp, info.size, board) then
+                plan.escapes = plan.anyEdge and (G.edgeCrossed(fp, board) or plan.exitEdge) or plan.exitEdge
+            end
         end
     else
         plan.difficulty = 'b'

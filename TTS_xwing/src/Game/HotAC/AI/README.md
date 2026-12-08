@@ -17,8 +17,10 @@ Right-click the table (not a ship) for the AI's round:
 - **AI: new round**: start a new round without activating anything.
 
 Moving the Turn Marker to the next turn also starts that AI round (unless the
-AI has already started it itself). Resetting the marker's counter and dropping
-it on turn 1 starts the AI over at round 1.
+AI has already started it itself). Picking the marker up and putting it back
+in the same place doesn't count as a new turn. Resetting the marker's counter
+and dropping it on turn 1 starts a new game: the AI goes back to round 1 and
+forgets its formations' choices and the ships that fled.
 
 Right-click an AI ship for:
 

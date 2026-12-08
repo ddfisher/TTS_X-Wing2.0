@@ -191,28 +191,97 @@ function T:test_the_turn_marker_starts_the_ai_round()
     local G = self.G
     local tie = self:ship('Alpha 1', 'Blue', 0, 0, FACE_B, 1)
     self:ship('X-Wing', 'Red', 0, -250, FACE_T, 3)
-    G.SetHotacAI({ ship = tie, config = {} })
-    local marker = TTS.newObject({ name = 'Turn Marker' })
+    G.SetHotacAI({ ship = tie, config = { formation = 'Alpha' } })
+    local marker = TTS.newObject({ name = 'Turn Marker', position = { -41.5, 1, 27 } })
     local env = TTS.loadScript('Game.Mechanic.TurnMarker', marker)
-    env.onDrop() -- turn 1: the AI is already in round 1
+    env.onLoad('')
+    local slot = 0
+    local function nextTurn()
+        slot = slot + 1
+        marker.setPosition({ -41.5 + 6 * slot, 1, 27 })
+        env.onDrop()
+    end
+    nextTurn() -- turn 1: the AI is already in round 1
     lu.assertEquals(G.AIModule.state.round, 1)
     self:activate()
     lu.assertTrue(G.AIModule.state.activated[tie.getGUID()])
-    env.onDrop() -- turn 2
+    nextTurn() -- turn 2
     lu.assertEquals(G.AIModule.state.round, 2)
     lu.assertNil(G.AIModule.state.activated[tie.getGUID()])
     lu.assertEquals(#TTS.messagesMatching('AI round 2 begins'), 1)
+    -- picking the marker up and putting it back isn't a new turn
+    self:activate()
+    env.onDrop()
+    lu.assertEquals(G.AIModule.state.round, 2)
+    lu.assertTrue(G.AIModule.state.activated[tie.getGUID()])
     -- the AI started round 3 itself: the marker catching up changes nothing
     self:activate()
-    self:activate()
     lu.assertEquals(G.AIModule.state.round, 3)
-    env.onDrop()
+    nextTurn()
     lu.assertEquals(G.AIModule.state.round, 3)
     lu.assertTrue(G.AIModule.state.activated[tie.getGUID()])
-    -- a reset counter is a new game
+    -- a reset counter is a new game: the formation's old choices and the ships that fled are forgotten
+    G.AIModule.state.escaped['gone'] = true
+    lu.assertNotNil(G.AIModule.state.formations['Alpha'])
     env.reset()
-    env.onDrop()
+    nextTurn()
     lu.assertEquals(G.AIModule.state.round, 1)
+    lu.assertNil(G.AIModule.state.escaped['gone'])
+    lu.assertNil(G.AIModule.state.formations['Alpha'])
+end
+
+function T:test_the_action_stack_waits_for_a_barrel_roll_to_finish()
+    local G = self.G
+    local tie = self:ship('Alpha 1', 'Blue', 0, 0, FACE_B, 1)
+    local other = self:ship('Alpha 2', 'Blue', 100, 0, FACE_B, 1)
+    -- a barrel roll: it comes to rest a few frames later and calls back
+    G.MoveModule.PerformMove = function(code, s, _, finish)
+        G.Wait.frames(function() finish(s) end, 5)
+        return true
+    end
+    local cm = G.AIModule.current_move
+    cm.Reset()
+    cm.ship = tie
+    cm.in_progress = true
+    cm.action_stack = { 'r1' }
+    G.AIModule.ProcessActionStack(tie)
+    lu.assertTrue(cm.in_progress) -- still rolling
+    -- a late callback from another ship's move doesn't touch this activation
+    G.AIModule.ProcessActionStack(other)
+    lu.assertTrue(cm.in_progress)
+    TTS.settle()
+    lu.assertFalse(cm.in_progress)
+end
+
+function T:test_actions_without_a_target_dont_fail()
+    local G = self.G
+    local tie = self:ship('Alpha 1', 'Blue', 0, 0, FACE_B, 1)
+    for _, cond in ipairs({ 'inTargetsArc', 'targetMoved', 'targetLocked', 'targetWithinRange' }) do
+        lu.assertFalse(G.AIModule.CheckProbeConditions(tie, nil, {}, { [cond] = true }))
+        lu.assertTrue(G.AIModule.CheckProbeConditions(tie, nil, {}, { [cond] = false }))
+    end
+end
+
+function T:test_an_objective_that_isnt_a_ship_must_be_on_the_board()
+    local G = self.G
+    TTS.newObject({ name = 'Shuttle', type = 'Card', tag = 'Card', position = { -3, 1, 0 } })
+    TTS.newObject({ name = 'Shuttle', position = { 40, 1, 0 } }) -- off the mat
+    lu.assertNil(G.AIModule.world.findObject({ 'Shuttle' }))
+    local relay = TTS.newObject({ name = 'Shuttle', position = { -3, 1, 2 } })
+    lu.assertEquals(G.AIModule.world.findObject({ 'Shuttle' }), relay)
+end
+
+function T:test_gas_clouds_dont_block_a_move()
+    local G = self.G
+    local tie = self:ship('Alpha 1', 'Blue', 0, 0, FACE_B, 1)
+    local gas = TTS.newObject({ name = 'Gas Cloud 1' })
+    local rock = TTS.newObject({ name = 'Asteroid 3' })
+    local hits = {}
+    G.AIModule.Probe = function(_, code) return { collObs = hits[code] and hits[code][1], collObsList = hits[code] } end
+    hits['s2'] = { gas }
+    lu.assertFalse(G.AIModule.world.blocksMove(tie, 's2'))
+    hits['s2'] = { gas, rock }
+    lu.assertTrue(G.AIModule.world.blocksMove(tie, 's2'))
 end
 
 function T:test_description_commands()

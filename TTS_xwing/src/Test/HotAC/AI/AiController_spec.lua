@@ -128,6 +128,17 @@ function T:test_flee_ai_may_only_leave_by_its_own_edge()
     lu.assertNil(plan.escapes)
 end
 
+function T:test_flee_ai_with_no_edge_of_its_own_may_leave_by_any()
+    local w = newWorld({ rolls = { 6 } })
+    local s = w.add({ id = 'f', name = 'TIE', pose = { x = 40, z = 450, rot = FACE_L }, config = { behaviour = 'flee' } })
+    local plan = C.new(w.world):plan(s)
+    lu.assertTrue(plan.anyEdge)
+    lu.assertEquals(plan.escapes, 'L')
+    -- with an edge of its own, only that one
+    s.config.fleeEdge = 'R'
+    lu.assertNil(C.new(w.world):plan(s).anyEdge)
+end
+
 function T:test_flee_to_an_object_heads_for_it_and_leaves_by_the_nearest_edge()
     local w = newWorld({ rolls = { 3 } })
     w.objects['Escape Point'] = { point = { x = 450, z = 880 } }
@@ -171,6 +182,22 @@ function T:test_swerving_around_an_obstacle()
     lu.assertTrue(plan.move == 'bl2' or plan.move == 'br2')
     lu.assertNil(plan.obstacle)
     lu.assertEquals(plan.difficulty, 'w')
+end
+
+function T:test_ai_doesnt_swerve_for_a_gas_cloud()
+    -- as above, but the obstacle is a gas cloud: it flies into it (p32) and suffers its effects
+    local w = newWorld({ rolls = { 6 } })
+    local s = w.add({ id = 'a', name = 'TIE', pose = { x = 450, z = 300, rot = FACE_T } })
+    w.add({ id = 'x', name = 'X-Wing', side = 'rebel', pose = { x = 450, z = 450, rot = FACE_B } })
+    local gas = { name = 'Gas Cloud' }
+    w.hits['a:s2'] = gas
+    w.world.blocksMove = function(ship, code)
+        local o = w.hits[ship.id .. ':' .. code]
+        return o ~= nil and o.name ~= 'Gas Cloud'
+    end
+    local plan = C.new(w.world):plan(s)
+    lu.assertEquals(plan.move, 's2')
+    lu.assertEquals(plan.obstacle, gas)
 end
 
 function T:test_formation_shares_the_leaders_target_and_maneuver()

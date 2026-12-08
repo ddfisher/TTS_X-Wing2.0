@@ -523,6 +523,7 @@ AIModule.current_move.Reset = function()
     AIModule.current_move.plan = nil
     AIModule.current_move.onDone = nil
     AIModule.current_move.collidedEnemy = false
+    AIModule.current_move.ship = nil
 end
 AIModule.current_move.Reset()
 
@@ -997,8 +998,18 @@ world.strikeTarget = function(ship, objectives)
 end
 
 -- Any object an objective names (a station, a token marking an escape area)
+-- (not a card or a dial named after a destroyed ship, and on the board when there is one)
 world.findObject = function(names)
-    return AIModule.FindNamedObjects(names, false)[1]
+    local board = AIModule.Board()
+    for _, obj in ipairs(AIModule.FindNamedObjects(names, false)) do
+        if obj.tag ~= 'Card' and obj.tag ~= 'Deck' then
+            local p = world.position(obj)
+            if board == nil or (p.x >= board.minX and p.x <= board.maxX and p.z >= board.minZ and p.z <= board.maxZ) then
+                return obj
+            end
+        end
+    end
+    return nil
 end
 
 world.nameOf = function(obj)
@@ -1041,6 +1052,17 @@ end
 
 world.hitsObstacle = function(ship, code)
     return AIModule.Probe(ship, code).collObs
+end
+
+-- Whether an obstacle the maneuver would overlap makes the AI swerve: not a gas cloud (p32)
+world.blocksMove = function(ship, code)
+    local probe = AIModule.Probe(ship, code)
+    for _, obs in ipairs(probe.collObsList or (probe.collObs and { probe.collObs }) or {}) do
+        if not tostring(obs.getName()):find('Gas Cloud') then
+            return true
+        end
+    end
+    return false
 end
 
 world.startsOnObstacle = function(ship)
@@ -1214,12 +1236,14 @@ AIModule.PerformManeuver = function(ship, take_action, onDone)
     AIModule.current_move.Reset()
     AIModule.current_move.onDone = onDone
     AIModule.current_move.take_action = take_action
+    AIModule.current_move.ship = ship
 
     local ctl = AIModule.Controller()
     local plan, err = ctl:plan(ship)
     if plan == nil then
         aiSay(err)
         AIModule.state.activated[ship.getGUID()] = true
+        ctl:checkFormation(ship)
         if onDone then onDone(ship) end
         return true
     end
@@ -1235,6 +1259,7 @@ AIModule.PerformManeuver = function(ship, take_action, onDone)
     if plan.destroyed then
         aiSay(ship.getName() .. " can't stay on the board: it is destroyed. Remove it from play.")
         AIModule.state.activated[info.id] = true
+        ctl:checkFormation(ship)
         if onDone then onDone(ship) end
         return true
     end
@@ -1251,7 +1276,7 @@ AIModule.PerformManeuver = function(ship, take_action, onDone)
     end
     local probe = AIModule.Probe(ship, move_code)
     AIModule.current_move.collision = probe.collObj ~= nil
-    AIModule.current_move.collidedEnemy = probe.collObj ~= nil and not probe.friendlyCollission
+    AIModule.current_move.collidedEnemy = probe.collObj ~= nil and not AIModule.IsAIShip(probe.collObj)
 
     -- If we are ionised, then our move is blue and we remove all of our ion
     -- tokens. Remove tokens _before_ the move - if we wait till afterwards then
@@ -1314,6 +1339,9 @@ AIModule.WhenActivationEnds = function(ship)
 end
 
 AIModule.ManeuverPostShipRest = function(ship)
+    if AIModule.current_move.ship ~= nil and ship ~= AIModule.current_move.ship then
+        return
+    end
     local action_selected = false
     local plan = AIModule.current_move.plan or {}
 
@@ -1466,6 +1494,10 @@ AIModule.ApplyTurn = function(turn)
     local round = AIModule.Controller().state.round or 1
     if turn <= round and not (turn == 1 and round > 1) then
         return false
+    end
+    if turn == 1 then
+        -- a new game: forget formations' choices and the ships that fled
+        AIModule.state = AiController.newState()
     end
     AIModule.Controller():newRound(turn)
     if #AIModule.Controller():shipsInPlay() > 0 then
@@ -1924,8 +1956,10 @@ AIModule.AttemptAction = function(ship, target, action_definition)
                 -- the post-maneuver position, not the post-action position.
                 local skip_action = false
                 if action == 'targetLock' then
-                    skip_action = AIModule.HasTargetLockOnShip(ship, target)
+                    skip_action = target == nil or AIModule.HasTargetLockOnShip(ship, target)
                         or AIModule.SkipTargetLock(ship, target)
+                elseif (action == 'jam' or action == 'tractor') and target == nil then
+                    skip_action = true
                 end
 
                 if skip_action == false then
@@ -2018,7 +2052,12 @@ AIModule.ProcessActionStack = function(ship)
     if AIModule.current_move.in_progress == false then
         return
     end
+    -- a late callback from an earlier ship's move (after its activation timed out)
+    if AIModule.current_move.ship ~= nil and ship ~= AIModule.current_move.ship then
+        return
+    end
 
+    local moving = false
     while #AIModule.current_move.action_stack > 0 do
         local action = table.remove(AIModule.current_move.action_stack)
 
@@ -2090,11 +2129,13 @@ AIModule.ProcessActionStack = function(ship)
             DialModule.PerformAction(ship, 'Disarm', ship.getVar('owningPlayer'))
             table.insert(AIModule.current_move.actions, 'disarm')
         elseif MoveModule.PerformMove(action, ship, false, AIModule.ProcessActionStack) then
+            -- a barrel roll or boost under way: it calls back here when the ship is at rest
+            moving = true
             break
         end
     end
 
-    AIModule.current_move.in_progress = #AIModule.current_move.action_stack > 0
+    AIModule.current_move.in_progress = moving or #AIModule.current_move.action_stack > 0
 end
 
 AIModule.PrintActionDescription = function(description, ship, target, probe)
@@ -2106,7 +2147,7 @@ AIModule.PrintActionDescription = function(description, ship, target, probe)
             if string_id == 'ship' then
                 table.insert(text_parameters, ship.getName())
             elseif string_id == 'target' then
-                table.insert(text_parameters, target.getName())
+                table.insert(text_parameters, target and target.getName() or 'its target')
             else
                 -- If it's not 'ship' or 'target', then it's an action target
                 -- that is stored in the chain of the selected action probes.
@@ -2135,6 +2176,9 @@ end
 These functions deal the creating action probes, expanding them, sorting them,
 and checking conditions on them.
 ]]
+-- Conditions about the AI ship's target: false when it has none
+AIModule.TARGET_CONDITIONS = { inTargetsArc = true, targetMoved = true, targetLocked = true, targetWithinRange = true }
+
 AIModule.CheckProbeConditions = function(ship, target, probe, conditions)
     -- No conditions, then we can't fail.
     if conditions == nil then
@@ -2153,7 +2197,13 @@ AIModule.CheckProbeConditions = function(ship, target, probe, conditions)
             required_result = parameters.requiredResult
             arguments = parameters.arguments
         end
-        local actual_result = AIModule.condition_functions[condition](ship, target, probe, arguments)
+        local actual_result
+        if target == nil and AIModule.TARGET_CONDITIONS[condition] then
+            -- an AI ship with no target (fleeing, heading for a point, nothing in range)
+            actual_result = false
+        else
+            actual_result = AIModule.condition_functions[condition](ship, target, probe, arguments)
+        end
         if actual_result ~= required_result then
             probe_result = false
             break
@@ -3695,6 +3745,7 @@ MoveModule.MoveProbe.TryFullMove = function(info, ship, fullFun)
         startingObstacleCollisions)
     if #endingObstacleCollisions ~= 0 then
         out.collObs = endingObstacleCollisions[1]
+        out.collObsList = endingObstacleCollisions
     end
 
     return out
