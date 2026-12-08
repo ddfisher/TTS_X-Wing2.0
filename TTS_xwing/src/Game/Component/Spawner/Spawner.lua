@@ -111,9 +111,10 @@ local function normalizeLegacySpawnerList(listTable)
     end
 end
 
-local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
+local function createSpawnSession(spawnCard, anchorPosition, anchorRotation, onComplete)
     local session = {
         spawnCard = spawnCard,
+        onComplete = onComplete,
         anchorPosition = anchorPosition,
         anchorRotation = anchorRotation,
         spawnedGUIDs = {},
@@ -173,11 +174,19 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
         self:restoreAnchor()
         printToAll("Spawner failed; created squad objects were removed.", { 1, 0.2, 0.2 })
         print("Spawner failure: " .. tostring(spawnError))
+        if self.onComplete then
+            pcall(self.onComplete, nil, spawnError)
+        end
     end
 
     function session:tryComplete()
         if not self.failed and self.synchronousPhaseComplete and self.pendingWaits == 0 then
             self.complete = true
+            if self.onComplete then
+                -- listTable.onComplete(guids): everything the squad spawned, once it's all done
+                local ok, err = pcall(self.onComplete, self.spawnedGUIDs)
+                if not ok then print("Spawner onComplete: " .. tostring(err)) end
+            end
             self.spawnedGUIDs = {}
             self.spawnedGUIDLookup = {}
         end
@@ -1176,6 +1185,8 @@ local function spawnSquad(request, pilotCardScript)
     --Upgrades[x] = {string1, string2...}
     --spawnCard = Object reference used to position the spawned material
     --Faction = String
+    --onComplete = optional function(guids): called once the squad is all spawned, with the GUIDs
+    --             of everything it spawned (or with nil, error if the spawn failed)
 
     local Pilots = listTable.Pilots
     local Upgrades = listTable.Upgrades
@@ -1198,7 +1209,7 @@ local function spawnSquad(request, pilotCardScript)
     local bagPosition = { 15, 15, 0 }
     local storePos = request.anchorPosition
     local storeRot = request.anchorRotation
-    local session = createSpawnSession(spawnCard, storePos, storeRot)
+    local session = createSpawnSession(spawnCard, storePos, storeRot, listTable.onComplete)
     local accessoryContext = { tokens = {} }
 
     local spawnSuccess, spawnError = pcall(function()

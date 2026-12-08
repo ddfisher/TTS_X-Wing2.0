@@ -1491,6 +1491,20 @@ function idSpawner(idTable)
     end
 end
 
+--- The spawn list idSpawner would build for idTable ({ Pilots = { xws ids }, Upgrades = { {..}, .. },
+--- Faction, Format }), without spawning it: for Global to spawn at a place of its own (the HotAC
+--- mission setup). Nil if idTable doesn't validate.
+function buildSpawnList(idTable)
+    local saved = { savingList = savingList, saveToDisk = saveToDisk }
+    local built = nil
+    savingList = true
+    saveToDisk = function(list) built = list end
+    local ok, err = pcall(idSpawner, idTable)
+    savingList, saveToDisk = saved.savingList, saved.saveToDisk
+    if not ok then error(err) end
+    return built
+end
+
 cardLua = [[
 self.createButton({
  click_function = 'spawnerCaller',

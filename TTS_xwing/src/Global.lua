@@ -127,6 +127,10 @@ local DiceControlModule = require("Game.Component.Dice.DiceControl")
 -- Squad spawning
 local Spawner = require("Game.Component.Spawner.Spawner")
 
+-- HotAC mission setup: the HOTAC Mission panel (Set up mission, Reinforcements)
+local MissionSetup = require("Game.HotAC.Mission.MissionSetup")
+MissionSetup.init({ newSpawner = Spawner.newSpawner, saveManager = SaveManager })
+
 -- Arc checks
 ArcCheck = require("Game.Mechanic.ArcCheck")
 ArcCheck.Initialize()

@@ -1,0 +1,294 @@
+-- The HOTAC mission plan: squads built by the Campaign Book's tables, obstacles laid out
+-- range 1 apart, squads placed in formation at their vectors. Pure Lua, no TTS.
+local lu = require("Test.luaunit")
+local Data = require("Game.HotAC.Mission.MissionData")
+local MissionPlan = require("Game.HotAC.Mission.MissionPlan")
+local Squads = require("Game.HotAC.Mission.Squads")
+local Geometry = require("Game.HotAC.Mission.Geometry")
+local Pieces = require("Game.HotAC.Mission.Pieces")
+
+local function mission(id) return MissionPlan.missionById(Data, id) end
+
+local function names(list)
+    local out = {}
+    for _, x in ipairs(list) do out[#out + 1] = x.name or x end
+    return out
+end
+
+local function laidOut(id, players, seed)
+    local plan = MissionPlan.new(Data, id, { players = players, rebelInit = 3, seed = seed })
+    local kinds = MissionPlan.obstacleKinds(plan, Data, Data.shapes)
+    return plan, kinds, MissionPlan.layOutObstacles(plan, Data, kinds, Data.shapes)
+end
+
+local TestMissionData = {}
+
+function TestMissionData:test_every_mission_of_the_pack()
+    lu.assertEquals(17, #Data.missions)
+    lu.assertEquals("local-trouble", Data.missions[1].id)
+    lu.assertStrContains(Data.source, "xwing-hotac@")
+end
+
+function TestMissionData:test_every_piece_has_a_tts_piece_or_pilot()
+    for _, m in ipairs(Data.missions) do
+        for _, s in ipairs(m.squads) do
+            for _, v in ipairs(s.vectors) do
+                lu.assertNotNil(MissionPlan.vector(m, v), m.id .. " " .. s.name .. " vector " .. v)
+            end
+        end
+        for players = 1, 6 do
+            for _, p in ipairs(m.pieces[players] or {}) do
+                if p.kind == "emplacement" then
+                    lu.assertNotNil(Pieces.EMPLACEMENTS[p.type], m.id .. " " .. p.name)
+                elseif p.kind == "ally" then
+                    lu.assertNotNil(Pieces.ALLY_PILOTS[p.ship], m.id .. " " .. p.name)
+                end
+            end
+        end
+    end
+    for _, card in ipairs(Data.aiCards) do
+        lu.assertNotNil(Pieces.IMPERIAL_PILOTS[card.id], card.id)
+    end
+    for _, kind in ipairs({ "asteroid", "debris" }) do
+        for _, shape in ipairs(Data.shapes[kind]) do
+            lu.assertNotNil(Pieces.OBSTACLES[shape.name], shape.name)
+        end
+    end
+end
+
+local TestMissionSquads = {}
+
+-- The Campaign Book's squad tables (p28-29): columns by players, "4↑" upgrades by Initiative
+function TestMissionSquads:test_columns_add_ships_by_players()
+    local alpha = mission("local-trouble").squads[1]
+    lu.assertEquals(1, #Squads.squadTypes(alpha, 1, 2))
+    local more = #Squads.squadTypes(alpha, 6, 2)
+    lu.assertTrue(more > 1)
+end
+
+function TestMissionSquads:test_the_same_seed_draws_the_same_squads()
+    local a = MissionPlan.new(Data, "capture-officer", { players = 4, rebelInit = 4, seed = 99 })
+    local b = MissionPlan.new(Data, "capture-officer", { players = 4, rebelInit = 4, seed = 99 })
+    lu.assertEquals(a.squads, b.squads)
+    lu.assertEquals(a.rngState, b.rngState)
+end
+
+function TestMissionSquads:test_ships_are_numbered_and_named_by_squad()
+    local plan = MissionPlan.new(Data, "local-trouble", { players = 3, rebelInit = 2, seed = 5 })
+    local number = 0
+    for _, squad in ipairs(plan.squads) do
+        for i, s in ipairs(squad.ships) do
+            number = number + 1
+            lu.assertEquals(number, s.number)
+            lu.assertEquals(squad.name, s.squad)
+            lu.assertEquals(Squads.shipName(squad.name, i), s.name)
+            lu.assertTrue(s.init >= 1 and s.init <= 6)
+        end
+    end
+end
+
+function TestMissionSquads:test_elites_get_the_tiers_the_rebels_reach()
+    local card = { basic = { init = 1, abilities = { { name = "A" } } }, elite = { init = 3, abilities = { { name = "B" } } },
+        tiers = { { minInit = 4, init = 4, abilities = { { name = "C" } } }, { minInit = 6, init = 6, abilities = {} } } }
+    lu.assertEquals(1, (Squads.pilotFor(card, false, 6)))
+    local init, abilities = Squads.pilotFor(card, true, 3)
+    lu.assertEquals(3, init)
+    lu.assertEquals({ "A", "B" }, names(abilities))
+    init, abilities = Squads.pilotFor(card, true, 5)
+    lu.assertEquals(4, init)
+    lu.assertEquals({ "A", "B", "C" }, names(abilities))
+end
+
+function TestMissionSquads:test_first_wave_and_reinforcements()
+    local plan = MissionPlan.new(Data, "imperial-entanglements", { players = 4, rebelInit = 3, seed = 1 })
+    lu.assertEquals({ "Alpha", "Beta" }, MissionPlan.firstWave(plan, Data))
+    for _, name in ipairs(MissionPlan.firstWave(plan, Data)) do MissionPlan.deploy(plan, Data, name, {}) end
+    -- by round, then the order of the table
+    lu.assertEquals({ "Gamma", "Decimator", "Delta" }, names(MissionPlan.reinforcements(plan, Data)))
+end
+
+function TestMissionSquads:test_special_arrivals_come_last()
+    local plan = MissionPlan.new(Data, "needle-haystack", { players = 4, rebelInit = 3, seed = 1 })
+    local later = MissionPlan.reinforcements(plan, Data)
+    lu.assertEquals("special", later[#later].arrival)
+end
+
+-- Revenge: no squad table, one Elite TIE Interceptor per player hunting a Rebel (p30)
+function TestMissionSquads:test_revenge_sends_an_ace_after_each_pilot()
+    local rebels = { { name = "Wedge", init = 3 }, { name = "Biggs", init = 5 }, { name = "Porkins", init = 2 } }
+    local plan = MissionPlan.new(Data, "revenge", { players = 3, rebelInit = 3, seed = 8, rebels = rebels })
+    lu.assertEquals({}, MissionPlan.firstWave(plan, Data))
+    local later = MissionPlan.reinforcements(plan, Data)
+    lu.assertEquals({ "Ace 1", "Ace 2", "Ace 3" }, names(later))
+    local vectors, hunted = {}, {}
+    for _, r in ipairs(later) do
+        lu.assertEquals(1, r.arrival)
+        lu.assertEquals(1, #r.vectors)
+        lu.assertNil(vectors[r.vectors[1]], "no two Aces share a vector")
+        vectors[r.vectors[1]] = true
+        local ace = r.ships[1]
+        lu.assertEquals("tie-interceptor", ace.card)
+        lu.assertTrue(ace.elite)
+        hunted[#hunted + 1] = ace.hunting
+    end
+    -- highest Initiative first
+    lu.assertEquals({ "Biggs", "Wedge", "Porkins" }, hunted)
+    lu.assertEquals("Biggs", MissionPlan.objectiveFor(plan, Data, "Ace 1"))
+end
+
+local TestMissionObstacles = {}
+
+-- Every mission, at a few table sizes: its obstacles all down, range 1 apart (or its own spacing)
+function TestMissionObstacles:test_every_mission_lays_out_range_1_apart()
+    for _, m in ipairs(Data.missions) do
+        for _, players in ipairs({ 1, 5 }) do
+            local plan, kinds, obstacles = laidOut(m.id, players, 20 + players)
+            lu.assertEquals(#kinds, #obstacles, m.id .. " " .. players .. "p: every obstacle placed")
+            local spacing = m.obstacles.spacing or Geometry.RANGE
+            for i = 1, #obstacles do
+                local a = obstacles[i]
+                lu.assertTrue(Geometry.insideBoard(a.poly), m.id .. ": on the board")
+                for j = i + 1, #obstacles do
+                    local b = obstacles[j]
+                    local d
+                    if a.kind == "mine" and b.kind == "mine" then
+                        d = math.sqrt((a.pose.x - b.pose.x) ^ 2 + (a.pose.y - b.pose.y) ^ 2) - 80
+                    else
+                        d = Geometry.distance(a.poly, b.poly)
+                    end
+                    lu.assertTrue(d >= spacing - 2, string.format("%s %dp: %s and %s are %.1f mm apart", m.id, players, tostring(a.name or a.kind), tostring(b.name or b.kind), d))
+                end
+            end
+            lu.assertNotNil(plan.rngState)
+        end
+    end
+end
+
+function TestMissionObstacles:test_asteroids_come_from_a_shuffled_stack()
+    local plan = MissionPlan.new(Data, "sensor-net", { players = 2, rebelInit = 3, seed = 4 })
+    local kinds = MissionPlan.obstacleKinds(plan, Data, Data.shapes)
+    lu.assertEquals(12, #kinds)
+    local seen = {}
+    for _, k in ipairs(kinds) do
+        lu.assertEquals("asteroid", k.kind)
+        lu.assertNil(seen[k.name], "each of the 12 asteroids once")
+        seen[k.name] = true
+    end
+end
+
+function TestMissionObstacles:test_sensor_beacons_sit_on_asteroids()
+    local plan, _, obstacles = laidOut("sensor-net", 2, 6)
+    local pieces = MissionPlan.pieces(plan, Data, obstacles)
+    local beacons = 0
+    for _, p in ipairs(pieces) do
+        if p.type == "beacon" then
+            beacons = beacons + 1
+            local on = false
+            for _, o in ipairs(obstacles) do
+                if o.index == p.onObstacle then on = o.pose.x == p.x and o.pose.y == p.y end
+            end
+            lu.assertTrue(on)
+        end
+    end
+    lu.assertEquals(4, beacons)
+end
+
+function TestMissionObstacles:test_tread_softly_meshes_three_minefields_a_player()
+    local plan = MissionPlan.new(Data, "tread-softly", { players = 2, rebelInit = 3, seed = 2 })
+    local pieces = MissionPlan.pieces(plan, Data, {})
+    local mines = {}
+    for _, p in ipairs(pieces) do
+        if p.kind == "minefield" then mines[#mines + 1] = p end
+    end
+    lu.assertEquals(6, #mines)
+    for i = 1, #mines do
+        for j = i + 1, #mines do
+            local d = math.sqrt((mines[i].x - mines[j].x) ^ 2 + (mines[i].y - mines[j].y) ^ 2) - 80
+            lu.assertTrue(d >= 100 - 1e-6)
+        end
+    end
+end
+
+local TestMissionDeploy = {}
+
+local function occupiedBy(obstacles)
+    local out = {}
+    for _, o in ipairs(obstacles) do out[#out + 1] = o.poly end
+    return out
+end
+
+function TestMissionDeploy:test_a_squad_sets_up_in_formation_at_its_vector()
+    local plan, _, obstacles = laidOut("capture-officer", 4, 3)
+    local occupied = occupiedBy(obstacles)
+    local name = MissionPlan.firstWave(plan, Data)[1]
+    local d = MissionPlan.deploy(plan, Data, name, occupied)
+    local m = mission("capture-officer")
+    local vector = MissionPlan.vector(m, d.vector)
+    lu.assertNotNil(vector)
+    for i, s in ipairs(d.ships) do
+        lu.assertEquals(vector.h, s.pose.h)
+        lu.assertEquals(d.vector, s.vector)
+        lu.assertStrContains(s.formation, name .. ":")
+        local square = Geometry.square(s.pose, s.base)
+        lu.assertTrue(Geometry.insideBoard(square))
+        -- near its vector (formations are side by side, 130 mm apart)
+        lu.assertTrue(math.abs(s.pose.x - vector.x) + math.abs(s.pose.y - vector.y) < 700)
+        for j = i + 1, #d.ships do
+            lu.assertFalse(Geometry.overlaps(square, Geometry.square(d.ships[j].pose, d.ships[j].base)))
+        end
+        for _, o in ipairs(obstacles) do
+            lu.assertFalse(Geometry.overlaps(square, o.poly), s.name .. " clear of the obstacles")
+        end
+    end
+    lu.assertEquals(d.vector, plan.deployed[name])
+    lu.assertNil(MissionPlan.deploy(plan, Data, name, occupied), "a squad arrives once")
+end
+
+function TestMissionDeploy:test_formations_split_by_type_and_initiative_four_at_most()
+    local ships = {}
+    for i = 1, 6 do ships[i] = { name = "S" .. i, number = i, squad = "S", card = "tie-fighter", init = 1 } end
+    ships[7] = { name = "S7", number = 7, squad = "S", card = "tie-fighter", init = 3 }
+    local groups = Squads.formations(ships)
+    lu.assertEquals({ 4, 2, 1 }, { #groups[1], #groups[2], #groups[3] })
+end
+
+function TestMissionDeploy:test_strike_squads_go_for_the_mission_ally()
+    local plan = MissionPlan.new(Data, "imperial-entanglements", { players = 2, rebelInit = 3, seed = 3 })
+    for _, s in ipairs(plan.squads) do
+        if s.ai == "strike" then
+            lu.assertEquals("Quantum Storm", MissionPlan.objectiveFor(plan, Data, s.name))
+        end
+    end
+end
+
+function TestMissionDeploy:test_a_plan_survives_saving_as_json()
+    local TTS = require("Test.Offline.TTS")
+    local plan = MissionPlan.new(Data, "bait", { players = 3, rebelInit = 4, seed = 12 })
+    for _, name in ipairs(MissionPlan.firstWave(plan, Data)) do MissionPlan.deploy(plan, Data, name, {}) end
+    local saved = TTS.JSON.decode(TTS.JSON.encode(plan))
+    saved.deployed = saved.deployed or {}
+    lu.assertEquals(names(MissionPlan.reinforcements(plan, Data)), names(MissionPlan.reinforcements(saved, Data)))
+    local next1 = MissionPlan.reinforcements(plan, Data)[1].name
+    local a = MissionPlan.deploy(plan, Data, next1, {})
+    local b = MissionPlan.deploy(saved, Data, next1, {})
+    lu.assertEquals(a.vector, b.vector)
+    lu.assertEquals(a.ships[1].pose, b.ships[1].pose)
+end
+
+local TestMissionText = {}
+
+function TestMissionText:test_squads_are_described_for_the_players()
+    local plan = MissionPlan.new(Data, "local-trouble", { players = 1, rebelInit = 2, seed = 1 })
+    local lines = MissionPlan.describeSquad(Data, plan.squads[1])
+    lu.assertStrContains(lines[1], "Alpha 1: TIE/ln Fighter, Initiative 1")
+    lu.assertEquals("round 3", MissionPlan.arrivalText(3))
+    lu.assertEquals("Friendly territory, 10 turns", MissionPlan.territoryText(mission("local-trouble")))
+end
+
+return {
+    TestMissionData = TestMissionData,
+    TestMissionSquads = TestMissionSquads,
+    TestMissionObstacles = TestMissionObstacles,
+    TestMissionDeploy = TestMissionDeploy,
+    TestMissionText = TestMissionText,
+}

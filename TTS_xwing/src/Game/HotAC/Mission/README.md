@@ -1,0 +1,59 @@
+# HOTAC mission setup
+
+The **HOTAC MISSION** button (on the HotAC layout's controls, next to TOGGLE RULERS)
+opens a panel to pick one of the Mission Pack's 17 missions and:
+
+- **Set up mission**: lays the mission's obstacles out at random, range 1 apart (and
+  from the edges where the mission says), puts down its emplacements, tokens, markers
+  and allied ships, and the Imperial squads that start on the board, each in
+  formation at the approach vector it rolled, as AI ships with their HOTAC orders.
+  The Imperial squads that arrive later are drawn now, as the Campaign Book has it,
+  and wait.
+- **Reinforcements**: brings in the squads due next (all those due the same round),
+  each at a vector rolled as it arrives. The buttons below it bring in one squad, for
+  those the mission's special rules bring in, or to bring one in early.
+- **Clear mission**: takes away everything the mission put down. Setting up another
+  mission clears the last one first.
+
+Players and Rebel Initiative are read from the Rebel ships on the table (the average
+Initiative, rounded down) unless chosen in the panel. The chat gets the briefing,
+objectives, special rules, each squad as it arrives (with its HOTAC pilot card's
+Initiative and abilities, which are also on each ship's pilot card) and the
+reinforcements still to come. The plan is saved with the game.
+
+## Where things come from
+
+| Module | What it does |
+| --- | --- |
+| `MissionData.lua` | The missions, the Imperial pilot deck and the obstacle outlines, generated from the [xwing-hotac](https://github.com/ddfisher/xwing-hotac) play engine. Don't edit it: regenerate it. |
+| `MissionPlan.lua` | A mission's setup as plain data: squads, obstacle layout, pieces, deployment. Pure Lua. |
+| `Squads.lua`, `ObstacleLayout.lua`, `Geometry.lua`, `Random.lua` | Ports of the engine's squad building, formations and obstacle layout. Pure Lua. |
+| `Board.lua`, `Pieces.lua` | The board's place on the table, and which TTS piece or X-Wing pilot stands for what. |
+| `MissionSetup.lua` | The TTS side: the panel, spawning and placing, saving. |
+
+To regenerate `MissionData.lua` after the engine changes (Node 22+, from this
+repository's root, with xwing-hotac checked out beside it):
+
+```bash
+(cd ../xwing-hotac && npm ci)   # the engine's card loader needs its dev dependencies
+node tools/hotac/export-missions.ts ../xwing-hotac TTS_xwing/src/Game/HotAC/Mission/MissionData.lua
+```
+
+The generator refuses missions whose setup scripts do something the Lua doesn't
+know about (`RANDOM_SETUPS`, `SCRIPTED_SQUADS` in the generator).
+
+## Pieces
+
+- Asteroids and debris come from the Obstacles bag. The engine's outlines were traced
+  from this mod's own meshes; `Pieces.OBSTACLES` says where each outline's centre is
+  from the mesh's pivot (`Test/HotAC/Mission/MissionPieces_spec.lua` checks it).
+- Ion clouds, emplacements, minefields and tracking tokens come from the HOTAC
+  Obstacles bag (the one on the table, else the copy the mod carries). The clouds'
+  meshes aren't in this repository, so each cloud is measured where it is first put
+  down, by casting rays down across it, and laid out by what it really covers.
+- Imperial ships are spawned as generic X-Wing pilots of their type (`Pieces.IMPERIAL_PILOTS`),
+  with the Initiative, extra shields and hull their HOTAC pilot card gives them, through
+  the Data Pad's spawn list (`buildSpawnList`) and the Spawner. Their pilot cards and
+  dials stay north of the board; allies' south of it.
+- Pieces with no art (Refueling Station tiles, docking bay entrances, Nobody Home's
+  crippled shuttle) are plain labelled markers.

@@ -143,6 +143,10 @@ do
         Layout.Switch(4)
     end
 
+    function HotacMissionPanel()
+        Global.call('HotacMission_Toggle')
+    end
+
     local bWidth = 2200
     local bHeight = 500
     local bFontSize = 230
@@ -182,6 +186,12 @@ do
             rotation = { 0, 90, 0 },
             click_function = 'EpicHotacLayout',
             label = 'EPIC HOTAC LAYOUT'
+        },
+        {
+            position = { 47.5, 1, 0 },
+            rotation = { 0, 90, 0 },
+            click_function = 'HotacMissionPanel',
+            label = 'HOTAC MISSION'
         },
     }
 
