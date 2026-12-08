@@ -50,7 +50,16 @@ MissionSetup.BASE_MM = { small = 40, medium = 60, large = 80, huge = 80 }
 MissionSetup.AI_SHEETS_BAG_GUID = "0c4ffb"
 MissionSetup.AI_SHEETS_BAG_NAME = "Imperial AI Sheets"
 MissionSetup.AI_SHEET_URL = "https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/Items/aisheets/"
-MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 7.5, rotY = 180, scale = 3 }
+MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 9, rotY = 180, scale = 3 }
+--- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page: the PDF
+--- (by its URL), where it's put out, and its page index for a printed page number (the PDF's first page is p1)
+MissionSetup.MISSION_PACK = {
+    url = "1803150157866930788",
+    tag = "HotacMissionPack",
+    at = { x = 66, y = 1.5, z = 42 },
+    rotY = 180,
+    pageIndex = function(page) return page - 1 end,
+}
 --- Chat lines longer than this are split at spaces (TTS doesn't show very long lines well)
 MissionSetup.CHAT_WIDTH = 90
 
@@ -440,7 +449,8 @@ local function spawnShips(specs, faction, side, ai)
     if #specs == 0 then return {} end
     local pad = dataPad()
     if pad == nil then error("can't find the Data Pad to spawn ships with") end
-    local idTable = { Pilots = {}, Upgrades = {}, Faction = faction, Format = MissionSetup.FORMAT }
+    -- AI ships get no colour marks on their bases (their names tell them apart)
+    local idTable = { Pilots = {}, Upgrades = {}, Faction = faction, Format = MissionSetup.FORMAT, NoColorMarks = ai == true }
     for i, s in ipairs(specs) do
         idTable.Pilots[i] = s.xws
         idTable.Upgrades[i] = {}
@@ -453,6 +463,7 @@ local function spawnShips(specs, faction, side, ai)
     for i, s in ipairs(specs) do
         local p = list.Pilots[i]
         customization[s.name] = (list.Customization or {})[p.name]
+
         p.name = s.name
         p.Data.name = s.name
         p.Data.initiative = s.init
@@ -588,16 +599,20 @@ end
 local function enableAI(ship, config)
     if type(SetHotacAI) == "function" then
         SetHotacAI({ ship = ship, config = config })
-        return
-    end
-    ship.setTable("HotacAI", config)
-    if AIModule ~= nil then
-        if config.behaviour == "strike" and config.objective then
-            AIModule.EnableStrikeAI(ship, "strike " .. config.objective)
-        else
-            AIModule.EnableAI(ship, "ai")
+    else
+        ship.setTable("HotacAI", config)
+        if AIModule ~= nil then
+            if config.behaviour == "strike" and config.objective then
+                AIModule.EnableStrikeAI(ship, "strike " .. config.objective)
+            else
+                AIModule.EnableAI(ship, "ai")
+            end
         end
     end
+    -- No dial is placed to finish its setup, so finish it here (as the squadron tool does): the
+    -- ship's own menu, which it rebuilds when it loads, has the AI items only once it's set up.
+    ship.setVar("finished_setup", true)
+    if ship.getVar("initContextMenu") then ship.call("initContextMenu") end
 end
 
 local function hasAbility(ship, name)
@@ -877,7 +892,6 @@ local function announce(plan, d, how)
     say(string.format("HOTAC Mission: %s (Mission Pack p%d, %s)", m.name, m.page, m.arc or ""), COLOR.title)
     say(string.format("%s. %d player%s, Rebel Initiative %d%s.", MissionPlan.territoryText(m), plan.players,
         plan.players == 1 and "" or "s", plan.rebelInit, how ~= "" and (" (" .. how .. ")") or ""), COLOR.title)
-    if m.briefing then say(m.briefing) end
     if m.setupHint then say("Setup: " .. m.setupHint, COLOR.ally) end
     if m.escapeEdges and #m.escapeEdges > 0 then say("Rebels may leave by the " .. edgesText(m.escapeEdges) .. " edge" .. (#m.escapeEdges == 1 and "" or "s") .. ".", COLOR.ally) end
     for _, o in ipairs(m.objectives or {}) do
@@ -886,15 +900,73 @@ local function announce(plan, d, how)
     for _, r in ipairs(m.specialRules or {}) do say("Special rule: " .. r) end
 end
 
-local function announceReinforcements(plan, d)
-    local later = MissionPlan.reinforcements(plan, d)
-    if #later == 0 then return end
-    local parts = {}
+--- "Reinforcements arrive at rounds 2, 4, 8." for the squads still to come (nil if none are).
+function MissionSetup.reinforcementsText(later)
+    if #later == 0 then return nil end
+    local rounds, seen, special = {}, {}, false
     for _, r in ipairs(later) do
-        parts[#parts + 1] = string.format("%s %s (vector %s)", r.name, MissionPlan.arrivalText(r.arrival),
-            #r.vectors == 1 and r.vectors[1] or (table.concat(r.vectors, "/") .. ", rolled when it arrives"))
+        if type(r.arrival) == "number" then
+            if not seen[r.arrival] then
+                seen[r.arrival] = true
+                rounds[#rounds + 1] = r.arrival
+            end
+        else
+            special = true
+        end
     end
-    say("Reinforcements to come: " .. table.concat(parts, "; ") .. ". Use the HOTAC Mission panel's Reinforcements to bring them in.", COLOR.imperial)
+    table.sort(rounds)
+    local text = nil
+    if #rounds > 0 then
+        text = "Reinforcements arrive at round" .. (#rounds == 1 and " " or "s ") .. table.concat(rounds, ", ")
+        if special then text = text .. ", and when the special rules say" end
+    else
+        text = "Reinforcements arrive when the special rules say"
+    end
+    return text .. "."
+end
+
+local function announceReinforcements(plan, d)
+    local text = MissionSetup.reinforcementsText(MissionPlan.reinforcements(plan, d))
+    if text then say(text, COLOR.imperial) end
+end
+
+--- The saved-object table of the Mission Pack PDF, from whichever bag on the table holds it (nil if none).
+local function missionPackData()
+    local want = MissionSetup.MISSION_PACK.url
+    local function search(list)
+        for _, d in ipairs(list or {}) do
+            if d.Name == "Custom_PDF" and tostring((d.CustomPDF or {}).PDFUrl or ""):find(want, 1, true) then return d end
+            local found = search(d.ContainedObjects)
+            if found then return found end
+        end
+        return nil
+    end
+    for _, obj in ipairs(getAllObjects()) do
+        if obj.type == "Bag" or obj.tag == "Bag" or obj.type == "Infinite" or obj.tag == "Infinite" then
+            local found = search((obj.getData() or {}).ContainedObjects)
+            if found then return found end
+        end
+    end
+    return nil
+end
+
+--- Opens the HOTAC Mission Pack at a mission's page: the one out on the table, else a copy taken out of
+--- its bag. Returns false if there's none to be found.
+function MissionSetup.openMissionPack(page)
+    local pack = MissionSetup.MISSION_PACK
+    local obj = getObjectsWithTag(pack.tag)[1]
+    if obj == nil then
+        local d = missionPackData()
+        if d == nil then return false end
+        obj = spawnObjectData({ data = d, position = { pack.at.x, pack.at.y, pack.at.z }, rotation = { 0, pack.rotY, 0 } })
+    end
+    obj.addTag(pack.tag)
+    local index = pack.pageIndex(page)
+    -- once the PDF has loaded
+    Wait.condition(function()
+        if not obj.isDestroyed() then obj.Book.setPage(index) end
+    end, function() return obj.isDestroyed() or not (obj.spawning or obj.loading_custom) end, 30)
+    return true
 end
 
 --- Removes everything a mission put on the table.
@@ -924,6 +996,10 @@ function MissionSetup.setUp(missionId)
         state.plan = plan
         state.layout = { obstacles = {}, pieces = {} }
         guarded("announcing the mission", announce, plan, d, how)
+        local m = MissionPlan.missionById(d, plan.mission)
+        if m.page and not guarded("opening the Mission Pack", MissionSetup.openMissionPack, m.page) then
+            say("HOTAC: the Mission Pack PDF isn't on the table or in a bag; the mission is on its page " .. m.page .. ".", COLOR.warn)
+        end
         step("placing obstacles")
         state.layout.obstacles = placeObstacles(plan, d)
         step("placing the mission's pieces")

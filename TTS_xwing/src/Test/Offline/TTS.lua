@@ -425,6 +425,13 @@ Object.__index = function(handle, key)
         or key == "max_typed_number" or key == "UI" or key == "value" then
         return obj[key]
     end
+    if key == "Book" then
+        -- a Custom_PDF's pages (any object answers here; only PDFs do in TTS)
+        obj.book = obj.book or { page = 0 }
+        obj.book.setPage = obj.book.setPage or function(page) obj.book.page = page; return true end
+        obj.book.getPage = obj.book.getPage or function() return obj.book.page end
+        return obj.book
+    end
     return nil
 end
 

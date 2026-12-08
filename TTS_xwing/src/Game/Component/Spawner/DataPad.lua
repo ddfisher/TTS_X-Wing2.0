@@ -1117,8 +1117,8 @@ function calculateShipIndicators(idTable)
     shipTable = {}
     pilotIndicators = {}
     for k, pilot_xws_id in pairs(idTable.Pilots) do
-        -- (a pilot card without a ship has no ship to tell apart)
-        if not (idTable.CardOnly and idTable.CardOnly[k]) then
+        -- (a pilot card without a ship has no ship to tell apart; idTable.NoColorMarks: none are)
+        if not (idTable.CardOnly and idTable.CardOnly[k]) and not idTable.NoColorMarks then
             local ship = masterPilotDB[pilot_xws_id].ship_type
             if shipTable[ship] == nil then
                 shipTable[ship] = { k }

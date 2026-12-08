@@ -159,6 +159,8 @@ function TestMissionSetup:test_set_up_puts_the_mission_on_the_table()
             end
             lu.assertTrue(ship.hasTag(TAG))
             lu.assertTrue(ship.getLock(), s.name .. " locked")
+            -- set up, so its own menu keeps the AI items when the ship rebuilds it (it has no dial to do that)
+            lu.assertTrue(ship.getVar("finished_setup"))
             -- no pilot card or dial: its AI sheet stands for them
             for _, obj in ipairs(missionObjects(s.name)) do lu.assertNotEquals("Card", obj.type) end
         end
@@ -176,7 +178,10 @@ function TestMissionSetup:test_set_up_puts_the_mission_on_the_table()
     -- short chat lines
     for _, m in ipairs(TTS.messages) do lu.assertTrue(#m.text <= 94, m.text) end
     lu.assertEquals(1, #TTS.messagesMatching("^HOTAC Mission: Needle in a Haystack"))
-    lu.assertTrue(#TTS.messagesMatching("^Reinforcements to come") > 0)
+    lu.assertEquals(1, #TTS.messagesMatching("^Reinforcements arrive at rounds 5, 8, and when the special rules say%.$"))
+    -- no briefing (it's in the Mission Pack), which isn't on this table
+    lu.assertEquals(0, #TTS.messagesMatching("distress call"))
+    lu.assertEquals(1, #TTS.messagesMatching("Mission Pack PDF isn't on the table"))
     if os.getenv("HOTAC_ECHO") then for _, m in ipairs(TTS.messages) do print(m.text) end end
 end
 
@@ -359,6 +364,33 @@ function TestMissionSetup:test_a_failure_says_where()
     lu.assertStrContains(text, "starting the Spawner")
     lu.assertStrContains(text, "index is nil")
     lu.assertFalse(env.MissionSetup.state().busy)
+end
+
+function TestMissionSetup:test_the_mission_pack_opens_at_the_mission()
+    local env = table_({ 3 })
+    local pdf = { Name = "Custom_PDF", Nickname = "", CustomPDF = { PDFUrl = "https://steamusercontent-a.akamaihd.net/ugc/"
+        .. env.MissionSetup.MISSION_PACK.url .. "/E578/", PDFPage = 0 } }
+    TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
+        { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { { Name = "Deck" }, pdf } } } })
+    env.MissionSetup.setUp("capture-officer")
+    TTS.settle()
+    local packs = getObjectsWithTag(env.MissionSetup.MISSION_PACK.tag)
+    lu.assertEquals(1, #packs)
+    lu.assertEquals(env.MissionSetup.MISSION_PACK.pageIndex(6), packs[1].Book.getPage())
+    -- the next mission turns the same copy's page
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    lu.assertEquals(1, #getObjectsWithTag(env.MissionSetup.MISSION_PACK.tag))
+    lu.assertEquals(0, #TTS.messagesMatching("Mission Pack PDF isn't"))
+end
+
+function TestMissionSetup:test_reinforcements_text()
+    local env = table_({ 3 })
+    local text = env.MissionSetup.reinforcementsText
+    lu.assertEquals("Reinforcements arrive at rounds 2, 4, 11.", text({ { arrival = 4 }, { arrival = 2 }, { arrival = 11 }, { arrival = 4 } }))
+    lu.assertEquals("Reinforcements arrive at round 3.", text({ { arrival = 3 } }))
+    lu.assertEquals("Reinforcements arrive when the special rules say.", text({ { arrival = "special" } }))
+    lu.assertNil(text({}))
 end
 
 function TestMissionSetup:test_revenge_aces_hunt_the_pilots()

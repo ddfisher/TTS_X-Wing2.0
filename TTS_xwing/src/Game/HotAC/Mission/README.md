@@ -16,10 +16,12 @@ opens a panel to pick one of the Mission Pack's 17 missions and:
   mission clears the last one first.
 
 Players and Rebel Initiative are read from the Rebel ships on the table (the average
-Initiative, rounded down) unless chosen in the panel. The chat gets the briefing,
-objectives, special rules, each squad as it arrives (with its HOTAC pilot card's
-Initiative and abilities) and the reinforcements still to come, in short lines. The
-panel says what a setup is doing while it runs. The plan is saved with the game.
+Initiative, rounded down) unless chosen in the panel. The HOTAC Mission Pack PDF (from
+Shaun Tiernan's HotAC bag, `MissionSetup.MISSION_PACK`) is taken out and opened at the
+mission's page for its briefing. The chat gets the objectives, special rules, each squad
+as it arrives (with its HOTAC pilot card's Initiative and abilities) and the rounds the
+reinforcements arrive, in short lines. The panel says what a setup is doing while it
+runs. The plan is saved with the game.
 
 ## Where things come from
 
@@ -55,7 +57,9 @@ know about (`RANDOM_SETUPS`, `SCRIPTED_SQUADS` in the generator).
 - Imperial ships are spawned as generic X-Wing pilots of their type (`Pieces.IMPERIAL_PILOTS`),
   with the Initiative, extra shields and hull their HOTAC pilot card gives them, through
   the Data Pad's spawn list (`buildSpawnList`) and the Spawner, with no pilot card or
-  dial, and locked once in place. The first ship of each type to arrive puts its AI
+  dial, with no colour marks on their bases, and locked once in place. They're marked as
+  set up (`finished_setup`, which placing a dial does for a player's ship), so their own
+  right-click menu keeps the AI items when the ship rebuilds it. The first ship of each type to arrive puts its AI
   sheet (from the Imperial AI Sheets bag, `Pieces.AI_SHEETS`) out in a row north of the
   board. Allied ships keep their pilot cards and dials, south of the board.
 - Pieces with no art (Refueling Station tiles, docking bay entrances, Nobody Home's
