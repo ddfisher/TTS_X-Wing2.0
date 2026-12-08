@@ -1,0 +1,15 @@
+name: Lua tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.2 (TTS runs MoonSharp, a Lua 5.2)
+        run: sudo apt-get update && sudo apt-get install -y lua5.2
+      - name: Run the tests
+        run: lua5.2 TTS_xwing/src/Test/Offline/run.lua

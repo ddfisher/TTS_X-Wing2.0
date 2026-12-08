@@ -566,7 +566,7 @@ local function spawnSpawnerObstacles(session, obstacles, spawnCard, bagPosition)
     end
 end
 
-local function spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint)
+local function spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint, withDial)
     local session = context.session
     local accessoryContext = context.accessoryContext
     local spawnCard = context.spawnCard
@@ -620,7 +620,7 @@ local function spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomizati
         end)
     end
 
-    if pilotName ~= '' then
+    if withDial and pilotName ~= '' then
         for _, acc in pairs(accessoryContext.accessories) do
             if acc.name == 'Unassigned Dial' then
                 local dialpos = LocalPos(spawnCard, { 0, 1, 13.2 })
@@ -963,11 +963,19 @@ local function spawnPilotBundle(context, pilot, upgradeResult)
     tint = pilotCustomization.tint or tint
     modeltint = pilotCustomization.modeltint or modeltint
 
-    local pilotCard = spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint)
+    -- A card-only pilot (in a HotAC list for the pilot ability it gives) has no
+    -- ship: just the card, and any condition its ability brings.
+    local cardOnly = pilot.cardOnly == true
+
+    local pilotCard = spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint, not cardOnly)
 
     if pilot.Condition ~= nil then
         spawnAssignableAccessories(session, accessoryContext, pilot.Condition,
             LocalPos(spawnCard, { -2 - 1.78 * upNum, 1, 8 }), spawnCard.getRotation())
+    end
+
+    if cardOnly then
+        return
     end
 
     local shipBundleResult = spawnPilotShipBundle(context, pilot, upgradeResult, pilotName, pilotCustomization, tint,

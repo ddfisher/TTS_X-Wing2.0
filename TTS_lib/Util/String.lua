@@ -18,6 +18,9 @@ end
 -- Check if string contains argument anywhere in it (no regex)
 if not string.contains then
     string.contains = function(str, query)
+        if query == nil then
+            return false
+        end
         return (str:find(query, 1, true) ~= nil)
     end
 end

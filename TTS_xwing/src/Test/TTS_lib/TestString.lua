@@ -94,7 +94,7 @@ function T:test_contains_treats_pattern_chars_as_plain_text()
 end
 
 function T:test_contains_errors_on_nil_string()
-    lu.assertError(string.contains(nil, "a"))
+    lu.assertError(string.contains, nil, "a")
 end
 
 function T:test_contains_errors_on_nil_query()
