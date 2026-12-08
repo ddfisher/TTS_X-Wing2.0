@@ -295,6 +295,23 @@ function T:test_strike_ai_with_nothing_to_pursue_flies_as_attack()
     lu.assertStrContains(table.concat(plan.notes, '; '), 'flies as Attack AI')
 end
 
+function T:test_hunting_ace_targets_its_rebel_over_a_nearer_one()
+    local w = newWorld({ rolls = { 6 } })
+    local s = w.add({ id = 's', name = 'Ace 1', pose = { x = 450, z = 300, rot = FACE_T }, config = { behaviour = 'attack', hunting = 'Wedge' } })
+    w.add({ id = 'x', name = 'X-Wing', side = 'rebel', pose = { x = 450, z = 420, rot = FACE_B } })
+    local wedge = w.add({ id = 'wedge', name = 'Wedge', side = 'rebel', pose = { x = 200, z = 300, rot = FACE_T } })
+    local plan = C.new(w.world):plan(s)
+    lu.assertEquals(plan.target, wedge)
+    lu.assertStrContains(table.concat(plan.notes, '; '), 'hunts Wedge')
+end
+
+function T:test_hunting_ace_whose_rebel_is_gone_targets_the_nearest()
+    local w = newWorld({ rolls = { 6 } })
+    local s = w.add({ id = 's', name = 'Ace 1', pose = { x = 450, z = 300, rot = FACE_T }, config = { behaviour = 'attack', hunting = 'Wedge' } })
+    local x = w.add({ id = 'x', name = 'X-Wing', side = 'rebel', pose = { x = 450, z = 420, rot = FACE_B } })
+    lu.assertEquals(C.new(w.world):plan(s).target, x)
+end
+
 function T:test_touching_target_counts_as_range_1_behind()
     local w = newWorld({ rolls = { 1 } })
     local s = w.add({ id = 'a', name = 'TIE', pose = { x = 450, z = 300, rot = FACE_T } })

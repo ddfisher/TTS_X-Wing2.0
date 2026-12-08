@@ -48,6 +48,8 @@ is -x, `east`/`right`/`R` is +x, as for approach vectors.
 
 The settings are stored on the ship as its `HotacAI` table and saved with the
 game; `Global.call('SetHotacAI', { ship = obj, config = {...} })` sets them.
+An Attack ship whose config has `hunting = <Rebel ship's name>` (Revenge's
+Aces) targets that Rebel while it is in play, and the nearest ship otherwise.
 
 ## The rules it follows
 

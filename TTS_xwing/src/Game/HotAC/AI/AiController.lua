@@ -209,6 +209,15 @@ function C:choose(ship, info, behaviour, stressed, beh, notes)
         -- "Strike squads with nothing to pursue fly as Attack squads"
         table.insert(notes, 'strike: its objective is gone: flies as Attack AI')
     end
+    -- A hunting Ace (Revenge) goes after its assigned Rebel while that Rebel is in play
+    local hunted = info.config and info.config.hunting
+    if type(hunted) == 'string' and hunted ~= '' then
+        local prey = world.strikeTarget(ship, { hunted })
+        if prey then
+            table.insert(notes, 'hunts ' .. (world.info(prey).name or hunted))
+            return { move = self:tableManeuver(ship, info, prey, stressed, beh, notes), target = prey }
+        end
+    end
     local target = world.selectTarget(ship)
     if not target then
         local code = M.closestSpeed(M.dial(info.moveSet, stressed), 's2', 2) or 's1'

@@ -101,6 +101,9 @@ B.describe = function(config, strikeTargets)
             table.insert(parts, edge and ('to the ' .. G.EDGE_NAMES[edge] .. ' edge') or 'to the nearest edge')
         end
     end
+    if b == 'attack' and config and type(config.hunting) == 'string' and config.hunting ~= '' then
+        table.insert(parts, 'hunting ' .. config.hunting)
+    end
     if config and config.formation then table.insert(parts, 'formation ' .. tostring(config.formation)) end
     if config and config.number then table.insert(parts, 'number ' .. tostring(config.number)) end
     return table.concat(parts, ', ')
