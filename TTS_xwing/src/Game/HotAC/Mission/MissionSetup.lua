@@ -1183,7 +1183,7 @@ local SQUAD_BUTTONS = 12
 -- children's height asks for a share of any spare height in the panel, which made the rows with
 -- dropdowns and buttons tall. The panel is sized to its rows instead, so there is no spare height.
 local PAD, GAP = 10, 6
-local ROW = { title = 34, choice = 34, counts = 30, info = 70, buttons = 34, next = 34, squad = 28 }
+local ROW = { title = 34, choice = 34, counts = 30, info = 88, buttons = 34, next = 34, squad = 28 }
 
 --- The panel's height for so many "Bring in a squad" buttons showing
 local function panelHeight(squads)
@@ -1257,7 +1257,10 @@ local function panelXml(active)
             { tag = "Dropdown", attributes = { id = "hotacMissionInit", onValueChanged = "HotacMission_Init", fontSize = "14", flexibleWidth = "1" },
                 children = options(countOptions(), countChoice(state.choice.init)) },
         } },
-        text("hotacMissionInfo", "", fixed(ROW.info, { fontSize = "13", alignment = "UpperLeft" })),
+        text("hotacMissionInfo", "", fixed(ROW.info, {
+            fontSize = "13", alignment = "UpperLeft", horizontalOverflow = "Wrap",
+            resizeTextForBestFit = "true", resizeTextMinSize = "10", resizeTextMaxSize = "13",
+        })),
         { tag = "HorizontalLayout", attributes = fixed(ROW.buttons, { spacing = "6" }), children = {
             button("hotacMissionSetUp", "Set up mission", "HotacMission_SetUp"),
             button("hotacMissionClear", "Clear mission", "HotacMission_Clear"),
@@ -1271,7 +1274,8 @@ local function panelXml(active)
             id = PANEL,
             active = active and "true" or "false",
             width = "380", height = tostring(panelHeight(0)),
-            rectAlignment = "MiddleRight", offsetXY = "-20 0",
+            -- pinned by its top edge, so it grows and shrinks downward as squad buttons come and go
+            rectAlignment = "UpperRight", offsetXY = "-20 -200",
             color = "rgba(0.08,0.1,0.13,0.94)",
             allowDragging = "true", returnToOriginalPositionWhenReleased = "false",
         },
