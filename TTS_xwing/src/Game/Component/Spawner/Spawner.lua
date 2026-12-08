@@ -111,9 +111,10 @@ local function normalizeLegacySpawnerList(listTable)
     end
 end
 
-local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
+local function createSpawnSession(spawnCard, anchorPosition, anchorRotation, onComplete)
     local session = {
         spawnCard = spawnCard,
+        onComplete = onComplete,
         anchorPosition = anchorPosition,
         anchorRotation = anchorRotation,
         spawnedGUIDs = {},
@@ -173,11 +174,19 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
         self:restoreAnchor()
         printToAll("Spawner failed; created squad objects were removed.", { 1, 0.2, 0.2 })
         print("Spawner failure: " .. tostring(spawnError))
+        if self.onComplete then
+            pcall(self.onComplete, nil, spawnError)
+        end
     end
 
     function session:tryComplete()
         if not self.failed and self.synchronousPhaseComplete and self.pendingWaits == 0 then
             self.complete = true
+            if self.onComplete then
+                -- listTable.onComplete(guids): everything the squad spawned, once it's all done
+                local ok, err = pcall(self.onComplete, self.spawnedGUIDs)
+                if not ok then print("Spawner onComplete: " .. tostring(err)) end
+            end
             self.spawnedGUIDs = {}
             self.spawnedGUIDLookup = {}
         end
@@ -195,8 +204,11 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
 
         self.pendingWaits = self.pendingWaits + 1
         local waitID
+        local executed = false
         local function executeAction()
-            self.waitIDs[waitID] = nil
+            -- (it can run before Wait hands back its ID)
+            executed = true
+            if waitID ~= nil then self.waitIDs[waitID] = nil end
             self.pendingWaits = self.pendingWaits - 1
             if self.failed then
                 return
@@ -223,7 +235,7 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
         end
 
         waitID = Wait.condition(executeAction, evaluateCondition)
-        self.waitIDs[waitID] = true
+        if waitID ~= nil and not executed then self.waitIDs[waitID] = true end
     end
 
     function session:waitFrames(action, frameCount)
@@ -233,8 +245,11 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
 
         self.pendingWaits = self.pendingWaits + 1
         local waitID
+        local executed = false
         local function executeAction()
-            self.waitIDs[waitID] = nil
+            -- (it can run before Wait hands back its ID)
+            executed = true
+            if waitID ~= nil then self.waitIDs[waitID] = nil end
             self.pendingWaits = self.pendingWaits - 1
             if self.failed then
                 return
@@ -249,7 +264,7 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation)
         end
 
         waitID = Wait.frames(executeAction, frameCount)
-        self.waitIDs[waitID] = true
+        if waitID ~= nil and not executed then self.waitIDs[waitID] = true end
     end
 
     return session
@@ -579,7 +594,8 @@ local function spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomizati
     local rot = spawnCard.getRotation()
     local pilotCard = nil
 
-    if card ~= '' and cardB ~= nil then
+    -- pilot.noCard: a ship with no pilot card (a HOTAC AI ship goes by its AI sheet)
+    if card ~= '' and cardB ~= nil and not pilot.noCard then
         local deck = Decker.Asset(card, cardB)
         local spawnedCard = Decker.Card(deck, 1, 1)
         pilotCard = session:track(spawnedCard:spawn({ position = pos, rotation = rot }))
@@ -967,7 +983,9 @@ local function spawnPilotBundle(context, pilot, upgradeResult)
     -- ship: just the card, and any condition its ability brings.
     local cardOnly = pilot.cardOnly == true
 
-    local pilotCard = spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint, not cardOnly)
+    -- pilot.noDial: no dial (a HOTAC AI ship rolls its maneuvers)
+    local pilotCard = spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint,
+        not cardOnly and not pilot.noDial)
 
     if pilot.Condition ~= nil then
         spawnAssignableAccessories(session, accessoryContext, pilot.Condition,
@@ -1176,6 +1194,8 @@ local function spawnSquad(request, pilotCardScript)
     --Upgrades[x] = {string1, string2...}
     --spawnCard = Object reference used to position the spawned material
     --Faction = String
+    --onComplete = optional function(guids): called once the squad is all spawned, with the GUIDs
+    --             of everything it spawned (or with nil, error if the spawn failed)
 
     local Pilots = listTable.Pilots
     local Upgrades = listTable.Upgrades
@@ -1198,7 +1218,7 @@ local function spawnSquad(request, pilotCardScript)
     local bagPosition = { 15, 15, 0 }
     local storePos = request.anchorPosition
     local storeRot = request.anchorRotation
-    local session = createSpawnSession(spawnCard, storePos, storeRot)
+    local session = createSpawnSession(spawnCard, storePos, storeRot, listTable.onComplete)
     local accessoryContext = { tokens = {} }
 
     local spawnSuccess, spawnError = pcall(function()

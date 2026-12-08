@@ -1,0 +1,494 @@
+-- The HOTAC Mission panel on a simulated table: Set up mission puts down the obstacles,
+-- the mission's pieces and the first wave (through the real Data Pad's spawn list, and a
+-- stand-in for the Spawner); Reinforcements brings in the squads still to come.
+local lu = require("Test.luaunit")
+local TTS = require("Test.Offline.TTS")
+local Data = require("Game.HotAC.Mission.MissionData")
+local MissionPlan = require("Game.HotAC.Mission.MissionPlan")
+local Board = require("Game.HotAC.Mission.Board")
+local Pieces = require("Game.HotAC.Mission.Pieces")
+
+local DATAPAD_GUID = "a4dbbf"
+local OBSTACLES_GUID = "203cb8"
+local TAG = "HotacMission"
+
+local function bagPiece(name, scale)
+    return {
+        Name = "Custom_Model",
+        Nickname = name,
+        Tags = { "Obstacle" },
+        Transform = { posX = 0, posY = 0, posZ = 0, rotX = 0, rotY = 0, rotZ = 0, scaleX = scale or 1, scaleY = 1, scaleZ = scale or 1 },
+    }
+end
+
+--- A table with the Data Pad, the Obstacles bag and some Rebel ships; Global's stand-in loaded with
+--- a Spawner stand-in that spawns each pilot's ship (and pilot card) a few frames later.
+local function table_(rebels)
+    local pad = TTS.newObject({ guid = DATAPAD_GUID, name = "DataPad" })
+    TTS.loadScript("Game.Component.Spawner.DataPad", pad).onLoad("")
+    local contents = {}
+    for _, piece in pairs(Pieces.OBSTACLES) do contents[#contents + 1] = bagPiece(piece.name) end
+    for _, name in ipairs(Pieces.GAS_CLOUDS) do contents[#contents + 1] = bagPiece(name) end
+    TTS.newObject({ guid = OBSTACLES_GUID, name = "Obstacles", type = "Bag", contents = contents })
+    for i, init in ipairs(rebels or {}) do
+        local ship = TTS.newObject({ name = "Rebel " .. i, tags = { "Ship" }, position = { -40, 1, -30 + i * 3 } })
+        ship.setTable("Data", { Faction = "rebelalliance", initiative = 1, Size = "small" })
+        ship.setTable("UiData", { init = "init" .. init })
+    end
+
+    local world = { spawnLists = {}, ai = {} }
+    local env = TTS.loadGlobal("Test.HotAC.Mission.MissionHost")
+    env.SetHotacAI = function(args)
+        args.ship.setTable("HotacAI", args.config)
+        world.ai[args.ship.getName()] = args.config
+    end
+    env.MissionSetup.init({
+        seed = function() return 4242 end,
+        newSpawner = function(list)
+            table.insert(world.spawnLists, list)
+            local at = list.spawnCard.getPosition()
+            Wait.frames(function()
+                local guids = {}
+                for _, p in ipairs(list.Pilots) do
+                    if not p.noCard then
+                        local card = spawnObject({ type = "Card", position = at })
+                        card.setName(p.name)
+                        table.insert(guids, card.getGUID())
+                    end
+                    -- like the real base, it takes its name a little after the squad is done
+                    local ship = spawnObject({ type = "Custom_Model", position = at })
+                    ship.setTable("Data", p.Data)
+                    ship.addTag("Ship")
+                    ship.setLock(false)
+                    Wait.frames(function() ship.setName(p.name) end, 1)
+                    table.insert(guids, ship.getGUID())
+                end
+                list.onComplete(guids)
+            end, 3)
+        end,
+    })
+    -- rays find a cloud within half a unit of its centre (its stand-in's bounds are 1 x 1)
+    TTS.world.physicsCast = function(params)
+        local o = params.origin
+        local hits = {}
+        for _, obj in ipairs(getAllObjects()) do
+            if tostring(obj.getName()):find("Cloud") then
+                local p = obj.getPosition()
+                if (o[1] - p.x) ^ 2 + (o[3] - p.z) ^ 2 <= 0.25 then
+                    table.insert(hits, { hit_object = obj, point = p, distance = 1 })
+                end
+            end
+        end
+        return hits
+    end
+    return env, world
+end
+
+local function missionObjects(name)
+    local out = {}
+    for _, obj in ipairs(getObjectsWithTag(TAG)) do
+        if name == nil or obj.getName() == name then out[#out + 1] = obj end
+    end
+    return out
+end
+
+local function onBoard(obj)
+    local x, y = Board.fromWorld(obj.getPosition())
+    return x >= 0 and x <= Board.SIZE and y >= 0 and y <= Board.SIZE
+end
+
+local function shipsNamed(prefix)
+    local out = {}
+    for _, obj in ipairs(getObjectsWithTag("Ship")) do
+        if obj.getName():find("^" .. prefix) then out[#out + 1] = obj end
+    end
+    return out
+end
+
+local TestMissionSetup = {}
+
+function TestMissionSetup:test_set_up_puts_the_mission_on_the_table()
+    local env, world = table_({ 4, 3 })
+    env.MissionSetup.setUp("needle-haystack")
+    TTS.settle()
+    local state = env.MissionSetup.state()
+    lu.assertFalse(state.busy)
+    lu.assertEquals(2, state.plan.players)
+    lu.assertEquals(3, state.plan.rebelInit) -- the Rebels' average Initiative, rounded down
+
+    -- ten ion clouds (the HOTAC bag's, measured), each on the board
+    local clouds = 0
+    for _, obj in ipairs(missionObjects()) do
+        if obj.getName():find("^Cloud") then
+            clouds = clouds + 1
+            lu.assertTrue(onBoard(obj), obj.getName() .. " on the board")
+        end
+    end
+    lu.assertEquals(10, clouds)
+    lu.assertEquals(0, #TTS.messagesMatching("couldn't measure"))
+    -- a tracking token in 4 + 2 of them
+    lu.assertEquals(6, #missionObjects("Tracking token 1") + #missionObjects("Tracking token 2") + #missionObjects("Tracking token 3")
+        + #missionObjects("Tracking token 4") + #missionObjects("Tracking token 5") + #missionObjects("Tracking token 6"))
+
+    -- the allied ship, flown by the players, through the Data Pad's list
+    local ally = shipsNamed("Recovery Ship")[1]
+    lu.assertNotNil(ally)
+    lu.assertEquals("rebelalliance", world.spawnLists[1].Faction)
+    lu.assertEquals(Pieces.ALLY_PILOTS["YT-1300"], world.spawnLists[1].Pilots[1].id)
+    lu.assertNil(world.ai["Recovery Ship"])
+
+    -- the first wave at its vectors, as the plan placed it, with its AI orders
+    for _, name in ipairs(MissionPlan.firstWave(state.plan, Data)) do
+        local squad = MissionPlan.squad(state.plan, name)
+        lu.assertNotNil(state.plan.deployed[name])
+        for _, s in ipairs(squad.ships) do
+            local ship = shipsNamed(s.name)[1]
+            lu.assertNotNil(ship, s.name .. " spawned")
+            local x, y = Board.fromWorld(ship.getPosition())
+            lu.assertAlmostEquals(s.pose.x, x, 1e-6)
+            lu.assertAlmostEquals(s.pose.y, y, 1e-6)
+            lu.assertEquals(Board.shipRotY(s.pose.h), ship.getRotation().y)
+            local ai = world.ai[s.name]
+            lu.assertEquals(s.behaviour, ai.behaviour)
+            lu.assertEquals(s.init, ai.init)
+            lu.assertEquals(s.formation, ai.formation)
+            lu.assertEquals(s.init, ship.getTable("Data").initiative)
+            if s.behaviour == "strike" then
+                lu.assertEquals("Recovery Ship", ai.objective)
+                lu.assertEquals(ally.getGUID(), ai.objectiveGUID)
+            end
+            lu.assertTrue(ship.hasTag(TAG))
+            lu.assertTrue(ship.getLock(), s.name .. " locked")
+            -- set up, so its own menu keeps the AI items when the ship rebuilds it (it has no dial to do that)
+            lu.assertTrue(ship.getVar("finished_setup"))
+            -- no pilot card or dial: its AI sheet stands for them
+            for _, obj in ipairs(missionObjects(s.name)) do lu.assertNotEquals("Card", obj.type) end
+        end
+    end
+    for _, list in ipairs(world.spawnLists) do
+        for _, p in ipairs(list.Pilots) do
+            local ai = list.Faction == "galacticempire"
+            lu.assertEquals(ai, p.noCard == true)
+            lu.assertEquals(ai, p.noDial == true)
+        end
+    end
+    -- one AI sheet for the TIE/ln Fighters
+    lu.assertEquals(1, #missionObjects("AI sheet: TIE/ln Fighter"))
+    lu.assertTrue(missionObjects("AI sheet: TIE/ln Fighter")[1].getLock())
+    -- short chat lines
+    for _, m in ipairs(TTS.messages) do lu.assertTrue(#m.text <= 94, m.text) end
+    -- no grey or blue setup text (the setup is read in the Mission Pack)
+    for _, m in ipairs(TTS.messages) do
+        local c = m.color
+        lu.assertNotNil(c, m.text)
+        lu.assertFalse(c[1] == c[2] and c[2] == c[3], "grey: " .. m.text)
+        lu.assertFalse(c[3] > c[1], "blue: " .. m.text)
+    end
+    lu.assertEquals(1, #TTS.messagesMatching("^HOTAC Mission: Needle in a Haystack"))
+    lu.assertEquals(1, #TTS.messagesMatching("^Reinforcements arrive at rounds 5, 8, and when the special rules say%.$"))
+    -- no briefing (it's in the Mission Pack), which isn't on this table
+    lu.assertEquals(0, #TTS.messagesMatching("distress call"))
+    lu.assertEquals(1, #TTS.messagesMatching("Mission Pack PDF isn't on the table"))
+    if os.getenv("HOTAC_ECHO") then for _, m in ipairs(TTS.messages) do print(m.text) end end
+end
+
+function TestMissionSetup:test_reinforcements_come_on_demand()
+    local env, world = table_({ 3, 3, 3 })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local later = MissionPlan.reinforcements(plan, Data)
+    lu.assertTrue(#later > 0)
+    local first = later[1]
+    local before = #world.spawnLists
+    env.HotacMission_Next()
+    TTS.settle()
+    lu.assertNotNil(plan.deployed[first.name])
+    lu.assertTrue(#world.spawnLists > before)
+    for _, s in ipairs(first.ships) do
+        lu.assertNotNil(shipsNamed(s.name)[1], s.name .. " arrived")
+        lu.assertNotNil(world.ai[s.name])
+    end
+    lu.assertTrue(#TTS.messagesMatching("^" .. first.name .. " arrives at vector") > 0)
+end
+
+--- A squad that fails to spawn hasn't arrived: it's still to come, to be brought in again.
+function TestMissionSetup:test_a_squad_that_fails_to_spawn_can_come_again()
+    local env = table_({ 3, 3, 3 })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local first = MissionPlan.reinforcements(plan, Data)[1]
+    env.MissionSetup.init({ seed = function() return 1 end, newSpawner = function(list)
+        Wait.frames(function() list.onComplete(nil, "no Data Pad") end, 2)
+    end })
+    env.HotacMission_Next()
+    TTS.settle()
+    lu.assertTrue(#TTS.messagesMatching("the Spawner failed") > 0)
+    lu.assertNil(plan.deployed[first.name])
+    lu.assertEquals(first.name, MissionPlan.reinforcements(plan, Data)[1].name)
+    -- and the spawn's anchor is gone
+    for _, obj in ipairs(missionObjects()) do lu.assertNotEquals("BlockSquare", obj.type) end
+end
+
+function TestMissionSetup:test_one_squad_by_its_button()
+    local env = table_({ 2 })
+    env.MissionSetup.setUp("imperial-entanglements")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    local later = MissionPlan.reinforcements(plan, Data)
+    -- the second button: the second squad still to come
+    env.HotacMission_Squad(nil, "-1", "hotacMissionSquad2")
+    TTS.settle()
+    lu.assertNotNil(plan.deployed[later[2].name])
+    lu.assertNil(plan.deployed[later[1].name])
+end
+
+function TestMissionSetup:test_emplacements_and_markers()
+    local env = table_({ 3, 3, 3 })
+    env.MissionSetup.setUp("refueling-station")
+    TTS.settle()
+    lu.assertTrue(#missionObjects("Fuel Tank") >= 1)
+    lu.assertEquals(1, #missionObjects("Command Center"))
+    lu.assertTrue(#missionObjects("Shield Generator") >= 1)
+    lu.assertTrue(#missionObjects("Turbolaser Tower") >= 1)
+    lu.assertTrue(#missionObjects("Command hub") == 1)
+    lu.assertStrContains(missionObjects("Fuel Tank")[1].getDescription(), "Hull")
+    for _, obj in ipairs(missionObjects()) do
+        if obj.getName() == "Asteroid 1" then lu.assertTrue(obj.getLock()) end
+    end
+end
+
+function TestMissionSetup:test_clear_takes_it_all_away()
+    local env = table_({ 3 })
+    env.MissionSetup.setUp("capture-officer")
+    TTS.settle()
+    lu.assertTrue(#missionObjects() > 0)
+    env.HotacMission_Clear()
+    lu.assertEquals(0, #missionObjects())
+    lu.assertNil(env.MissionSetup.state().plan)
+    -- the Rebels stay
+    lu.assertEquals(1, #shipsNamed("Rebel"))
+end
+
+function TestMissionSetup:test_setting_up_again_clears_the_last_mission()
+    local env = table_({ 3 })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local before = missionObjects()
+    lu.assertTrue(#before > 0)
+    env.MissionSetup.setUp("rescue-operatives")
+    TTS.settle()
+    lu.assertEquals("rescue-operatives", env.MissionSetup.state().plan.mission)
+    for _, obj in ipairs(before) do lu.assertTrue(obj.isDestroyed()) end
+    lu.assertNotNil(shipsNamed("Rebel Operatives")[1])
+end
+
+function TestMissionSetup:test_the_plan_is_saved_with_the_game()
+    local env = table_({ 3, 4 })
+    env.MissionSetup.setUp("bait")
+    TTS.settle()
+    local saved = TTS.JSON.decode(TTS.JSON.encode(env.MissionSetup.save()))
+    local next1 = MissionPlan.reinforcements(env.MissionSetup.state().plan, Data)[1].name
+
+    -- a fresh Global, as after loading the save
+    local env2 = TTS.loadGlobal("Test.HotAC.Mission.MissionHost")
+    env2.SetHotacAI = function() end
+    env2.MissionSetup.init({ newSpawner = function(list) Wait.frames(function() list.onComplete({}) end, 1) end })
+    env2.MissionSetup.restore(saved)
+    lu.assertEquals("bait", env2.MissionSetup.state().plan.mission)
+    lu.assertEquals(next1, MissionPlan.reinforcements(env2.MissionSetup.state().plan, Data)[1].name)
+end
+
+function TestMissionSetup:test_the_panel()
+    local env = table_({ 5, 5 })
+    env.HotacMission_Toggle()
+    local xml = UI.getXmlTable()
+    local panel = xml[#xml]
+    lu.assertEquals("hotacMissionPanel", panel.attributes.id)
+    local dropdown
+    local function find(el)
+        if el.attributes and el.attributes.id == "hotacMissionChoice" then dropdown = el end
+        for _, c in ipairs(el.children or {}) do find(c) end
+    end
+    find(panel)
+    lu.assertEquals(#Data.missions, #dropdown.children)
+    local bait
+    for i, m in ipairs(Data.missions) do
+        if m.id == "bait" then bait = i end
+    end
+    env.HotacMission_Choose(nil, dropdown.children[bait].value)
+    lu.assertEquals("bait", env.MissionSetup.state().choice.mission)
+    env.HotacMission_Players(nil, "4")
+    lu.assertEquals(4, env.MissionSetup.state().choice.players)
+    env.HotacMission_Init(nil, "Auto")
+    lu.assertEquals(0, env.MissionSetup.state().choice.init)
+    TTS.settle()
+    lu.assertStrContains(UI.getValue("hotacMissionInfo"), "For 4 players, Rebel Initiative 5")
+    env.HotacMission_SetUp()
+    TTS.settle()
+    lu.assertEquals("bait", env.MissionSetup.state().plan.mission)
+    lu.assertEquals(4, env.MissionSetup.state().plan.players)
+    -- a Button's label is its text attribute
+    lu.assertStrContains(UI.getAttribute("hotacMissionNext", "text"), "Reinforcements: ")
+    lu.assertEquals("true", UI.getAttribute("hotacMissionSquad1", "active"))
+    lu.assertStrContains(UI.getAttribute("hotacMissionSquad1", "text"), "Bring in ")
+end
+
+function TestMissionSetup:test_chat_lines_are_wrapped()
+    local env = table_({ 3 })
+    local lines = env.MissionSetup.wrap("  one two three four five six seven\nabcdefghijklmnop", 12)
+    lu.assertEquals({ "  one two", "three four", "five six", "seven", "abcdefghijkl", "mnop" }, lines)
+    -- no patterns: TTS's Lua (MoonSharp) fails a pattern over a long text with "pattern too complex"
+    local saved = { gmatch = string.gmatch, match = string.match, gsub = string.gsub }
+    local function refuse() error("a pattern in wrap") end
+    string.gmatch, string.match, string.gsub = refuse, refuse, refuse
+    local ok, err = pcall(env.MissionSetup.wrap, string.rep("A long briefing, ", 100) .. "\nand more.", 90)
+    string.gmatch, string.match, string.gsub = saved.gmatch, saved.match, saved.gsub
+    lu.assertTrue(ok, tostring(err))
+end
+
+function TestMissionSetup:test_an_ai_sheet_per_ship_type()
+    local env = table_({ 3, 3, 3, 3 })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    while #MissionPlan.reinforcements(plan, Data) > 0 do
+        env.HotacMission_Next()
+        TTS.settle()
+    end
+    local types, sheets = {}, 0
+    for name in pairs(plan.deployed) do
+        for _, s in ipairs(MissionPlan.squad(plan, name).ships) do
+            if Pieces.AI_SHEETS[s.card] then types[s.card] = true end
+        end
+    end
+    for _, obj in ipairs(missionObjects()) do
+        if obj.getName():find("^AI sheet: ") then sheets = sheets + 1 end
+    end
+    local n = 0
+    for _ in pairs(types) do n = n + 1 end
+    lu.assertTrue(n > 1)
+    lu.assertEquals(n, sheets)
+end
+
+function TestMissionSetup:test_a_failure_says_where()
+    local env = table_({ 3 })
+    env.MissionSetup.init({
+        seed = function() return 1 end,
+        newSpawner = function()
+            local t = {}
+            t[nil] = 1
+        end,
+    })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local failed = TTS.messagesMatching("failed")
+    lu.assertTrue(#failed > 0)
+    local text = ""
+    for _, m in ipairs(TTS.messages) do text = text .. m.text .. " " end
+    lu.assertStrContains(text, "starting the Spawner")
+    lu.assertStrContains(text, "index is nil")
+    lu.assertFalse(env.MissionSetup.state().busy)
+end
+
+--- A cloud edge's flat side is found exactly, even where its bounds are loose about it.
+function TestMissionSetup:test_a_cloud_edges_flat_side_is_measured_exactly()
+    local env = table_({ 3 })
+    local piece = TTS.newObject({ name = "Cloud Edge 1", position = { 10, 1, 10 }, scale = { 8, 0.2, 8 } })
+    -- a disc of radius 3, cut flat 1 unit east of its pivot
+    TTS.world.physicsCast = function(params)
+        local dx, dz = params.origin[1] - 10, params.origin[3] - 10
+        if dx <= 1 and dx * dx + dz * dz <= 9 then return { { hit_object = piece, point = { 0, 1, 0 }, distance = 1 } } end
+        return {}
+    end
+    local co = coroutine.create(env.MissionSetup.measureOutline)
+    local ok, out = coroutine.resume(co, piece, true)
+    while coroutine.status(co) ~= "dead" do ok, out = coroutine.resume(co) end
+    lu.assertTrue(ok, tostring(out))
+    lu.assertEquals({ x = 1, y = 0 }, out.flat)
+    local maxX = -math.huge
+    for _, q in ipairs(out) do maxX = math.max(maxX, q[1]) end
+    lu.assertAlmostEquals(1 / Board.MM, maxX, 0.2)
+    -- the whole flat side, not just a corner of it
+    local onIt = 0
+    for _, q in ipairs(out) do if math.abs(q[1] - maxX) < 0.01 then onIt = onIt + 1 end end
+    lu.assertEquals(2, onIt)
+end
+
+--- A PDF just taken out grows to its page's size after it has loaded: the second copy keeps clear of it.
+function TestMissionSetup:test_the_second_mission_pack_keeps_clear_of_a_new_first_copy()
+    local env = table_({ 3 })
+    local pdf = { Name = "Custom_PDF", Nickname = "", CustomPDF = { PDFUrl = "https://steamusercontent-a.akamaihd.net/ugc/"
+        .. env.MissionSetup.MISSION_PACK.url .. "/E578/", PDFPage = 0 } }
+    TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
+        { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { pdf } } } })
+    local pack = env.MissionSetup.MISSION_PACK
+    env.MissionSetup.setUp("capture-officer")
+    -- until the second copy is first put beside the first
+    local first, second = nil, nil
+    for _ = 1, 2000 do
+        TTS.step(1)
+        first, second = getObjectsWithTag(pack.tag)[1], getObjectsWithTag(pack.nextTag)[1]
+        if second and second.Book.getPage() == pack.pageIndex(6) + 1 then break end
+    end
+    lu.assertNotNil(second)
+    lu.assertAlmostEquals(first.getPosition().x + first.getBounds().size.x * pack.spacing, second.getPosition().x, 1e-6)
+    -- then the first takes its page's size
+    first.setScale({ 4, 1, 4 })
+    TTS.settle()
+    lu.assertAlmostEquals(first.getPosition().x + 4 * pack.spacing, second.getPosition().x, 1e-6)
+end
+
+function TestMissionSetup:test_the_mission_pack_opens_at_the_mission()
+    local env = table_({ 3 })
+    local pdf = { Name = "Custom_PDF", Nickname = "", CustomPDF = { PDFUrl = "https://steamusercontent-a.akamaihd.net/ugc/"
+        .. env.MissionSetup.MISSION_PACK.url .. "/E578/", PDFPage = 0 } }
+    TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
+        { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { { Name = "Deck" }, pdf } } } })
+    env.MissionSetup.setUp("capture-officer")
+    TTS.settle()
+    local pack = env.MissionSetup.MISSION_PACK
+    local packs = getObjectsWithTag(pack.tag)
+    lu.assertEquals(1, #packs)
+    lu.assertEquals(pack.pageIndex(6), packs[1].Book.getPage())
+    -- and a second copy just to its right at the next page, as a mission takes two
+    local nexts = getObjectsWithTag(pack.nextTag)
+    lu.assertEquals(1, #nexts)
+    lu.assertFalse(nexts[1].hasTag(pack.tag))
+    lu.assertEquals(pack.pageIndex(6) + 1, nexts[1].Book.getPage())
+    local a, b = packs[1].getPosition(), nexts[1].getPosition()
+    lu.assertAlmostEquals(a.x + packs[1].getBounds().size.x * pack.spacing, b.x, 1e-6)
+    lu.assertAlmostEquals(a.z, b.z, 1e-6)
+    -- the next mission turns the same copies' pages
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    lu.assertEquals(1, #getObjectsWithTag(pack.tag))
+    lu.assertEquals(1, #getObjectsWithTag(pack.nextTag))
+    lu.assertEquals(pack.pageIndex(4) + 1, getObjectsWithTag(pack.nextTag)[1].Book.getPage())
+    lu.assertEquals(0, #TTS.messagesMatching("Mission Pack PDF isn't"))
+end
+
+function TestMissionSetup:test_reinforcements_text()
+    local env = table_({ 3 })
+    local text = env.MissionSetup.reinforcementsText
+    lu.assertEquals("Reinforcements arrive at rounds 2, 4, 11.", text({ { arrival = 4 }, { arrival = 2 }, { arrival = 11 }, { arrival = 4 } }))
+    lu.assertEquals("Reinforcements arrive at round 3.", text({ { arrival = 3 } }))
+    lu.assertEquals("Reinforcements arrive when the special rules say.", text({ { arrival = "special" } }))
+    lu.assertNil(text({}))
+end
+
+function TestMissionSetup:test_revenge_aces_hunt_the_pilots()
+    local env, world = table_({ 2, 5 })
+    env.MissionSetup.setUp("revenge")
+    TTS.settle()
+    lu.assertEquals(0, #shipsNamed("Ace"))
+    env.HotacMission_Next() -- both Aces are due in round 1
+    TTS.settle()
+    lu.assertEquals(2, #shipsNamed("Ace"))
+    lu.assertEquals("Rebel 2", world.ai["Ace 1"].hunting)
+    lu.assertEquals("Rebel 2", world.ai["Ace 1"].objective)
+    lu.assertEquals("Rebel 1", world.ai["Ace 2"].hunting)
+end
+
+return { TestMissionSetup = TestMissionSetup }

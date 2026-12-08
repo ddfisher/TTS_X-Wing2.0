@@ -1124,8 +1124,8 @@ function calculateShipIndicators(idTable)
     shipTable = {}
     pilotIndicators = {}
     for k, pilot_xws_id in pairs(idTable.Pilots) do
-        -- (a pilot card without a ship has no ship to tell apart)
-        if not (idTable.CardOnly and idTable.CardOnly[k]) then
+        -- (a pilot card without a ship has no ship to tell apart; idTable.NoColorMarks: none are)
+        if not (idTable.CardOnly and idTable.CardOnly[k]) and not idTable.NoColorMarks then
             local ship = masterPilotDB[pilot_xws_id].ship_type
             if shipTable[ship] == nil then
                 shipTable[ship] = { k }
@@ -1496,6 +1496,20 @@ function idSpawner(idTable)
         fList.spawnCard = self
         spawnNow(fList)
     end
+end
+
+--- The spawn list idSpawner would build for idTable ({ Pilots = { xws ids }, Upgrades = { {..}, .. },
+--- Faction, Format }), without spawning it: for Global to spawn at a place of its own (the HotAC
+--- mission setup). Nil if idTable doesn't validate.
+function buildSpawnList(idTable)
+    local saved = { savingList = savingList, saveToDisk = saveToDisk }
+    local built = nil
+    savingList = true
+    saveToDisk = function(list) built = list end
+    local ok, err = pcall(idSpawner, idTable)
+    savingList, saveToDisk = saved.savingList, saved.saveToDisk
+    if not ok then error(err) end
+    return built
 end
 
 cardLua = [[
