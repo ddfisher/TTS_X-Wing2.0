@@ -137,6 +137,26 @@ local function spreadOut()
     end
 end
 
+--- Runs fn(...) (which mustn't yield) and returns what it returns; if it fails, fails with what it was
+--- doing and where (an error inside a coroutine reaches TTS's chat without its line).
+local function guarded(what, fn, ...)
+    local args = { n = select("#", ...), ... }
+    local trace = debug and debug.traceback
+    local spread = table.unpack or unpack
+    local results = { xpcall(function() return fn(spread(args, 1, args.n)) end,
+        function(err)
+            local where = trace and trace("", 2) or ""
+            -- the first few lines say where
+            local lines = {}
+            for line in tostring(where):gmatch("[^\n]+") do
+                if #lines < 4 and not line:find("traceback") then lines[#lines + 1] = line:gsub("^%s+", "") end
+            end
+            return tostring(err) .. (#lines > 0 and (" [" .. table.concat(lines, " < ") .. "]") or "")
+        end) }
+    if not results[1] then error(what .. ": " .. tostring(results[2]), 0) end
+    return results[2], results[3], results[4]
+end
+
 local refreshUI
 
 --- What the work running now is doing, shown on the panel (and in a failure)
@@ -404,7 +424,7 @@ local function spawnShips(specs, faction, side, ai)
         idTable.Pilots[i] = s.xws
         idTable.Upgrades[i] = {}
     end
-    local list = pad.call("buildSpawnList", idTable)
+    local list = guarded("building the spawn list for " .. table.concat(idTable.Pilots, ", "), pad.call, "buildSpawnList", idTable)
     if type(list) ~= "table" or type(list.Pilots) ~= "table" then
         error("the Data Pad couldn't build a spawn list for " .. table.concat(idTable.Pilots, ", "))
     end
@@ -438,7 +458,7 @@ local function spawnShips(specs, faction, side, ai)
     list.onComplete = function(g, err)
         done, guids, failure = true, g, err
     end
-    deps.newSpawner(list)
+    guarded("starting the Spawner", deps.newSpawner, list)
     local finished = waitUntil(function() return done end, MissionSetup.SPAWN_TIMEOUT)
     anchor.destruct()
     if not finished then error("the squad took too long to spawn") end
@@ -601,7 +621,7 @@ local function spawnSquad(deployed)
         if ship ~= nil then
             local abilities = {}
             for _, a in ipairs(s.abilities or {}) do abilities[#abilities + 1] = a.name end
-            enableAI(ship, {
+            guarded("giving " .. s.name .. " its AI", enableAI, ship, {
                 squad = s.squad,
                 number = s.number,
                 behaviour = s.behaviour,
@@ -619,7 +639,7 @@ local function spawnSquad(deployed)
             })
         end
     end
-    showSheets(deployed)
+    guarded("putting out the AI sheets", showSheets, deployed)
     local sq = MissionPlan.squad(state.plan, deployed.name)
     say(deployed.name .. " arrives at vector " .. deployed.vector .. ":", COLOR.imperial)
     for _, line in ipairs(MissionPlan.describeSquad(d, sq)) do say("  " .. line, COLOR.imperial) end
@@ -671,8 +691,8 @@ local function obstacleShapes(d)
 end
 
 local function placeObstacles(plan, d)
-    local shapes = obstacleShapes(d)
-    local kinds = MissionPlan.obstacleKinds(plan, d, shapes)
+    local shapes = guarded("finding the obstacle pieces", obstacleShapes, d)
+    local kinds = guarded("choosing the obstacles", MissionPlan.obstacleKinds, plan, d, shapes)
     if #kinds == 0 then return {} end
     -- clouds are put down to measure first; the layout uses what they really cover
     local outlines, cloudObjs = {}, {}
@@ -758,7 +778,7 @@ local function placeObstacles(plan, d)
 end
 
 local function placePieces(plan, d, obstacles)
-    local pieces = MissionPlan.pieces(plan, d, obstacles)
+    local pieces = guarded("working out the mission's pieces", MissionPlan.pieces, plan, d, obstacles)
     local hotac = hotacContents()
     local allies, notes = {}, {}
     local markerOf = {}
@@ -874,7 +894,7 @@ function MissionSetup.setUp(missionId)
         end
         state.plan, state.layout = nil, nil
         local players, rebelInit, rebels, how = MissionSetup.force()
-        local plan = MissionPlan.new(d, missionId, {
+        local plan = guarded("planning the mission", MissionPlan.new, d, missionId, {
             players = players,
             rebelInit = rebelInit,
             seed = deps.seed(),
@@ -882,7 +902,7 @@ function MissionSetup.setUp(missionId)
         })
         state.plan = plan
         state.layout = { obstacles = {}, pieces = {} }
-        announce(plan, d, how)
+        guarded("announcing the mission", announce, plan, d, how)
         step("placing obstacles")
         state.layout.obstacles = placeObstacles(plan, d)
         step("placing the mission's pieces")
@@ -890,10 +910,10 @@ function MissionSetup.setUp(missionId)
         step("letting the pieces settle")
         settleAndLock()
         for _, name in ipairs(MissionPlan.firstWave(plan, d)) do
-            local deployed = MissionPlan.deploy(plan, d, name, occupiedNow())
+            local deployed = guarded("placing " .. name, MissionPlan.deploy, plan, d, name, guarded("finding what's on the board", occupiedNow))
             if deployed then spawnSquad(deployed) end
         end
-        announceReinforcements(plan, d)
+        guarded("listing the reinforcements", announceReinforcements, plan, d)
         refreshUI()
     end)
 end
@@ -921,7 +941,7 @@ function MissionSetup.reinforce(name)
     end
     return run("bringing in reinforcements", function()
         for _, n in ipairs(names) do
-            local deployed = MissionPlan.deploy(state.plan, d, n, occupiedNow())
+            local deployed = guarded("placing " .. n, MissionPlan.deploy, state.plan, d, n, guarded("finding what's on the board", occupiedNow))
             if deployed then spawnSquad(deployed) end
         end
         announceReinforcements(state.plan, d)

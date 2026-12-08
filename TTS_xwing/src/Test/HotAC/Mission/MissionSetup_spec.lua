@@ -334,6 +334,26 @@ function TestMissionSetup:test_an_ai_sheet_per_ship_type()
     lu.assertEquals(n, sheets)
 end
 
+function TestMissionSetup:test_a_failure_says_where()
+    local env = table_({ 3 })
+    env.MissionSetup.init({
+        seed = function() return 1 end,
+        newSpawner = function()
+            local t = {}
+            t[nil] = 1
+        end,
+    })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local failed = TTS.messagesMatching("failed")
+    lu.assertTrue(#failed > 0)
+    local text = ""
+    for _, m in ipairs(TTS.messages) do text = text .. m.text .. " " end
+    lu.assertStrContains(text, "starting the Spawner")
+    lu.assertStrContains(text, "index is nil")
+    lu.assertFalse(env.MissionSetup.state().busy)
+end
+
 function TestMissionSetup:test_revenge_aces_hunt_the_pilots()
     local env, world = table_({ 2, 5 })
     env.MissionSetup.setUp("revenge")

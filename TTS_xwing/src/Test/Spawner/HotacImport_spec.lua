@@ -262,4 +262,36 @@ function TestHotacImport:test_ships_with_no_card_or_dial()
     lu.assertNotNil(done.guids, tostring(done.err))
 end
 
+function TestHotacImport:test_a_wait_that_runs_at_once()
+    -- if Wait runs its function before handing back its ID, the Spawner still finishes
+    local Wait = TTS.Wait
+    local condition, frames = Wait.condition, Wait.frames
+    Wait.condition = function(fn, cond, ...)
+        if cond() then
+            fn()
+            return 9999
+        end
+        return condition(fn, cond, ...)
+    end
+    local ok, err = pcall(function()
+        local pad = loadDataPad()
+        TTS.clickButton(pad, "^Spawn List$")
+        TTS.clickButton(pad, "^Legacy Points$")
+        TTS.clickButton(pad, "^XWS Spawner$")
+        TTS.typeInput(pad, 0, XWING_WITH_ABILITIES .. "\n", "Red", true)
+        local squad = spawnedSquads()[1]
+        squad.spawnCard = pad
+        local done
+        squad.onComplete = function(guids, e) done = { guids = guids, err = e } end
+        TTS.settle()
+        loadSpawner().newSpawner(squad)
+        TTS.settle()
+        lu.assertNotNil(done)
+        lu.assertNotNil(done.guids, tostring(done.err))
+        lu.assertEquals(3, countNamed("Composite base"))
+    end)
+    Wait.condition, Wait.frames = condition, frames
+    if not ok then error(err, 0) end
+end
+
 return { TestHotacImport = TestHotacImport }

@@ -204,8 +204,11 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation, onC
 
         self.pendingWaits = self.pendingWaits + 1
         local waitID
+        local executed = false
         local function executeAction()
-            self.waitIDs[waitID] = nil
+            -- (it can run before Wait hands back its ID)
+            executed = true
+            if waitID ~= nil then self.waitIDs[waitID] = nil end
             self.pendingWaits = self.pendingWaits - 1
             if self.failed then
                 return
@@ -232,7 +235,7 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation, onC
         end
 
         waitID = Wait.condition(executeAction, evaluateCondition)
-        self.waitIDs[waitID] = true
+        if waitID ~= nil and not executed then self.waitIDs[waitID] = true end
     end
 
     function session:waitFrames(action, frameCount)
@@ -242,8 +245,11 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation, onC
 
         self.pendingWaits = self.pendingWaits + 1
         local waitID
+        local executed = false
         local function executeAction()
-            self.waitIDs[waitID] = nil
+            -- (it can run before Wait hands back its ID)
+            executed = true
+            if waitID ~= nil then self.waitIDs[waitID] = nil end
             self.pendingWaits = self.pendingWaits - 1
             if self.failed then
                 return
@@ -258,7 +264,7 @@ local function createSpawnSession(spawnCard, anchorPosition, anchorRotation, onC
         end
 
         waitID = Wait.frames(executeAction, frameCount)
-        self.waitIDs[waitID] = true
+        if waitID ~= nil and not executed then self.waitIDs[waitID] = true end
     end
 
     return session
