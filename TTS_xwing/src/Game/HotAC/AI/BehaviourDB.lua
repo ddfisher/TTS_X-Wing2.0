@@ -83,7 +83,7 @@ BehaviourDB.rule_sets[1] = {}
 BehaviourDB.rule_sets[1].name = 'XW-v2-FGA-v7-Gan-2020-04-07'
 BehaviourDB.rule_sets[1].usesBullseyeArc = true
 BehaviourDB.rule_sets[1].degreesToArc = function(angle_to_target)
-    result = {}
+    local result = {}
     if angle_to_target < -135 then
         result.target_arc = 'back_left'
         result.arc_parts = { 'back', 'left' }
@@ -115,7 +115,7 @@ end
 BehaviourDB.rule_sets[1].flipArc = function(arc)
     if string.find(arc, 'left') then
         arc = string.gsub(arc, 'left', 'right')
-    elseif string.find(targetArc, 'right') then
+    elseif string.find(arc, 'right') then
         arc = string.gsub(arc, 'right', 'left')
     end
 
@@ -127,7 +127,7 @@ BehaviourDB.rule_sets[1].GetShipBehaviour = function(ship)
 end
 
 BehaviourDB.rule_sets[1].GetShipBehaviourById = function(ship_id, faction_id)
-    ship_behaviour = BehaviourDB.rule_sets[1].ships[ship_id]
+    local ship_behaviour = BehaviourDB.rule_sets[1].ships[ship_id]
 
     if ship_behaviour == nil or ship_behaviour.factions == nil then
         return ship_behaviour
@@ -301,11 +301,11 @@ BehaviourDB.rule_sets[1].ships['tieadvancedx1'].move_table = {
         near = { [1] = 'k4', [3] = 's1', [5] = 's2' },
         far = { [1] = 's1', [3] = 's2', [6] = 's3' },
         distant = { [1] = 's4', [2] = 's5' },
-        stress = { [1] = 'bl1', [2] = 'br2', [3] = 's2' },
+        stress = { [1] = 'bl1', [2] = 'br1', [3] = 's2' },
     },
     front_right = {
         near = { [1] = 'k4', [3] = 'br1', [6] = 'br2' },
-        far = { [1] = 'br1', [3] = 'br2', [6] = 's3' },
+        far = { [1] = 'br1', [3] = 'br2', [6] = 'br3' },
         distant = { [1] = 'br3', [5] = 's4' },
         stress = { [1] = 'br1', [3] = 'br2', [4] = 's2' },
     },
@@ -381,25 +381,25 @@ BehaviourDB.rule_sets[1].ships['tiesabomber'].move_table = {
         near = { [1] = 'k5', [3] = 'br1', [6] = 'br2' },
         far = { [1] = 'br2', [4] = 'br3', [6] = 's3' },
         distant = { [1] = 'br3', [5] = 's4' },
-        stress = { [1] = 'br1', [3] = 'br2', [4] = 's2' },
+        stress = { [1] = 'br1', [2] = 'br2', [4] = 's2' },
     },
     right_front = {
         near = { [1] = 'k5', [2] = 'k3', [4] = 'tr2' },
         far = { [1] = 'br1', [2] = 'tr2', [3] = 'br2', [5] = 'tr3' },
         distant = { [1] = 'tr2', [4] = 'tr3' },
-        stress = { [1] = 'br1', [3] = 'tr2', [4] = 'br2' },
+        stress = { [1] = 'br1', [2] = 'br2' },
     },
     right_back = {
         near = { [1] = 'k3', [4] = 'br1', [5] = 'tr2' },
         far = { [1] = 'k5', [2] = 'k3', [5] = 'tr2' },
         distant = { [1] = 'k3', [4] = 'tr2' },
-        stress = { [1] = 'br1', [2] = 'tr2', [4] = 'br2' },
+        stress = { [1] = 'br1', [2] = 'tr2', [3] = 'br2' },
     },
     back_right = {
         near = { [1] = 'k5', [3] = 'k3', [5] = 'tr3' },
         far = { [1] = 'k3', [4] = 'tr2' },
         distant = { [1] = 'k3', [4] = 'tr2' },
-        stress = { [1] = 'br1', [4] = 'br2', [6] = 'tr3' },
+        stress = { [1] = 'br1', [2] = 'br2', [6] = 'tr3' },
     },
 }
 BehaviourDB.rule_sets[1].ships['tiesabomber'].action_selection = {
@@ -466,16 +466,16 @@ BehaviourDB.rule_sets[1].ships['tiededefender'].target_selection = {
 BehaviourDB.rule_sets[1].ships['tiededefender'].action_selection = {}
 BehaviourDB.rule_sets[1].ships['tiededefender'].move_table = {
     bullseye = {
-        near = { [1] = 'k4', [3] = 'bl1', [4] = 'br1', [5] = 's2' },
+        near = { [1] = 'k4', [4] = 'bl1', [5] = 'br1', [6] = 's2' },
         far = { [1] = 's2', [4] = 's3' },
         distant = { [1] = 's4', [2] = 's5' },
-        stress = { [1] = 'bl1', [2] = 'br1', [3] = 's2' },
+        stress = { [1] = 'bl1', [2] = 'br1', [3] = 's3' },
     },
     front_right = {
-        near = { [1] = 'k4', [3] = 'br1', [6] = 'br2' },
+        near = { [1] = 'k4', [5] = 'br1', [6] = 'br2' },
         far = { [1] = 'br2', [4] = 'br3', [6] = 's3' },
         distant = { [1] = 'br3', [5] = 's4' },
-        stress = { [1] = 'br1', [3] = 'br2', [4] = 's2' },
+        stress = { [1] = 'br1', [3] = 'br2', [4] = 's3' },
     },
     right_front = {
         near = { [1] = 'k4', [4] = 'tr1', [6] = 'tr2' },
@@ -484,16 +484,16 @@ BehaviourDB.rule_sets[1].ships['tiededefender'].move_table = {
         stress = { [1] = 'br1', [4] = 's2', [5] = 'tr3' },
     },
     right_back = {
-        near = { [1] = 'k4', [4] = 'br1', [5] = 'tr2' },
-        far = { [1] = 'k4', [2] = 'tr2', [5] = 'tr3' },
+        near = { [1] = 'k4', [4] = 'br1', [5] = 'tr1' },
+        far = { [1] = 'k4', [4] = 'tr1', [5] = 'tr3' },
         distant = { [1] = 'tr1', [3] = 'tr3' },
         stress = { [1] = 'br1', [5] = 'tr3' },
     },
     back_right = {
-        near = { [1] = 'k4', [5] = 'tr3' },
+        near = { [1] = 'k4', [4] = 'k2', [5] = 'br1', [6] = 'tr3' },
         far = { [1] = 'k4', [5] = 'tr1' },
-        distant = { [1] = 'tr1', [4] = 'tr3' },
-        stress = { [1] = 'br1', [5] = 's2', [6] = 'tr3' },
+        distant = { [1] = 'k2', [5] = 'tr1', [6] = 'tr3' },
+        stress = { [1] = 'k4', [3] = 'br1' },
     },
 }
 BehaviourDB.rule_sets[1].ships['tiededefender'].action_selection = {
@@ -693,7 +693,7 @@ BehaviourDB.rule_sets[1].ships['vt49decimator'].move_table = {
         stress = { [1] = 'bl1', [2] = 'br1', [5] = 's2' },
     },
     right_front = {
-        near = { [1] = 'bl1', [2] = 'br2', [4] = 's2' },
+        near = { [1] = 'bl1', [2] = 'bl2', [4] = 's2' },
         far = { [1] = 'br1', [2] = 'tr2', [3] = 'br2', [5] = 'tr3' },
         distant = { [1] = 'tr2', [4] = 'tr3' },
         stress = { [1] = 'br1', [5] = 'tr2' },
@@ -707,7 +707,7 @@ BehaviourDB.rule_sets[1].ships['vt49decimator'].move_table = {
     back_right = {
         near = { [1] = 'br1', [3] = 'tr2', [5] = 'tr3' },
         far = { [1] = 'tl2', [3] = 'tr2' },
-        distant = { [1] = 'tl2', [2] = 'tr3' },
+        distant = { [1] = 'tl2', [2] = 'tr2' },
         stress = { [1] = 'br1', [4] = 's1', [6] = 'tr3' },
     },
 }

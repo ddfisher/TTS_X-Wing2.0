@@ -9,16 +9,17 @@
 1. `AOE_SensorBuoy` has an `onLoad()` but no `onSave()`. It also uses the wrong name in the `onLoad()`
 1. Delete: `TTS_lib/Util/Util.ttslua`
 1. ~~Add a `nearest ship` utility function for dropping/assigning tokens~~
-1. Finish other AI-modes.
-    1. **Flee AI** - on Flee token drop, once health drops 
-        1. Create HyperDrive Token for jumping to Hyperspace
-    1. **Escape AI** - targets a region of the board to leave from
-        1. possibly scale an objective token or something to represent the region
-    1. **Escort AI** - like Attack AI, but when in Range-1 of its 'Escort' Ship performs a Protect action (assigns it an Evade token)
-    1. **Strike AI Target** Token (perhaps something like a bullseye/target image)
+1. Finish other AI-modes. (See `TTS_xwing/src/Game/HotAC/AI/README.md`.)
+    1. ~~**Flee AI** - flies to its mission's edge at the fastest speed for each bearing~~
+        1. Flee tokens and the statcards' Hyperspace maneuver (Flight Group Alpha's flee threshold; HotAC doesn't use it)
+    1. ~~**Escape AI** - targets a region of the board to leave from~~ (`ai flee <object name>`)
+    1. ~~**Escort AI** - like Attack AI, but when in Range-1 of its 'Escort' Ship performs a Protect action (assigns it an Evade token)~~
+    1. ~~**Strike AI Target**~~ (`ai strike <name>`, any object: a ship, station or token)
     1. Add the Barrel Roll to AI Swerve mechanics. If after movement, the ship is within Range-1 in Bullseye arc it should barrel roll to avoid hitting next turn.
-    1. Add the AI avoid the edge at any cost mechanic.
-    1. Initiative moving all AI Ships with 1-button.
+    1. ~~Add the AI avoid the edge at any cost mechanic.~~
+    1. ~~Initiative moving all AI Ships with 1-button.~~
+    1. ~~Formations~~ (shared target and maneuver, breaking formation)
+    1. Automated AI attacks (target, dice, damage).
 1. Random Obstacle Setup
     Reference: 
     https://api.tabletopsimulator.com/events/#object-event-handlers
