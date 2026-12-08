@@ -12,7 +12,9 @@ python3 tools/build_save.py --name "My branch" --out "<Saves folder>/MyBranch.js
 
 The Saves folder is usually `Documents/My Games/Tabletop Simulator/Saves`. In TTS, open it from
 Games > Save & Load. Objects come from `older_versions/TS_Save_110.json`; pass `--base` to use
-another save (for example your own save of the Workshop mod) instead.
+another save (for example your own save of the Workshop mod) instead. `--drop <GUID>` leaves a
+top-level object out of the build; for HotAC we drop the two "312 Conquest Series" notecards
+(`--drop 1a7212 --drop 6e98e6`).
 
 ## Setting up Visual Studio Code (VSCode) for Tabletop Simulator (TTS)
 
