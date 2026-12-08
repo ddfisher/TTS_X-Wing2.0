@@ -150,7 +150,8 @@ function Squads.build(mission, deck, players, rebelInit, rng)
             -- one Imperial Pilot card per type in a squad, the same for all its ships (p30)
             local drawn = {}
             local function randomOk(p) return not contains(squad.notTypes, p.card) end
-            local randomPilot, redrawn
+            -- (set to nil out loud: TTS's Lua can leave a bare `local` in a loop holding an old value)
+            local randomPilot, redrawn = nil, nil
             local large = false
             for _, t in ipairs(types) do
                 if t.card ~= "random" and Squads.isLarge(deck, t.card) then large = true end

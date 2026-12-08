@@ -39,7 +39,7 @@ end
 --- How far apart two outlines are, and which way the second lies from the first (a unit vector).
 local function apart(a, b)
     local d, pa, pb = closestPoints(a, b)
-    local dx, dy
+    local dx, dy = nil, nil
     if d > 0 then
         dx, dy = pb.x - pa.x, pb.y - pa.y
     else
@@ -65,7 +65,7 @@ local function between(a, b)
         local c, q = a, b
         if b.r then c, q = b, a end
         local d, at, inside = Geometry.pointToPolygon(c.pose, q.poly)
-        local dx, dy
+        local dx, dy = nil, nil
         if inside then
             local m = centroid(q.poly)
             dx, dy, d = c.pose.x - m.x, c.pose.y - m.y, 0
@@ -132,7 +132,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
     --- A random place for piece i (or nil if it fell where it can't go).
     local function drop(i)
         tick(2 * #hulls[i])
-        local cx, cy, region
+        local cx, cy, region = nil, nil, nil
         if regions and #regions > 0 then
             -- shared out in turn, so each gets as many (Imperial Entanglements: "x6/area")
             region = regions[(i - 1) % #regions + 1]
@@ -205,7 +205,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
 
     --- A random place for piece i: the first clear of the rest, else the least short of them.
     local function dropAt(pieces, i)
-        local best, bestS
+        local best, bestS = nil, nil
         for _ = 1, ObstacleLayout.DROP_TRIES do
             local p = drop(i)
             if p then

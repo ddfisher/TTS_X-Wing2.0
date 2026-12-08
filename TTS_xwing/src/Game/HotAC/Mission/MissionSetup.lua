@@ -564,7 +564,7 @@ local function showSheets(deployed)
             local pos = { at.x + n * at.step, 1.05, at.z }
             local rot = { 0, at.rotY, 0 }
             local d = sheetData(file)
-            local obj
+            local obj = nil
             if d then
                 obj = spawnObjectData({ data = d, position = pos, rotation = rot })
             else
@@ -573,7 +573,7 @@ local function showSheets(deployed)
                 obj.setCustomObject({ face = url, back = url })
             end
             tagged(obj)
-            local ai
+            local ai = nil
             for _, c in ipairs(MissionSetup.data().aiCards or {}) do
                 if c.id == s.card then ai = c end
             end
@@ -1098,7 +1098,7 @@ end
 refreshUI = function()
     if not panelBuilt() then return end
     local d = MissionSetup.data()
-    local info
+    local info = nil
     if state.busy then
         info = "Working: " .. state.busy .. (state.step and (": " .. state.step) or "") .. "..."
     elseif state.plan then
