@@ -58,6 +58,12 @@ function initContextMenu()
                 self.addContextMenuItem("AI move",
                     function(argument) Global.call("PerformAIManeuver", { ['ship'] = self, ['take_action'] = false }) end,
                     false)
+                self.addContextMenuItem("AI status",
+                    function(argument) Global.call("AIShowStatus", { ['ship'] = self }) end,
+                    false)
+                self.addContextMenuItem("AI hit by Rebel",
+                    function(argument) Global.call("AIBreakFormation", { ['ship'] = self }) end,
+                    false)
             end
         end
     else
@@ -626,6 +632,7 @@ function onSave()
     state.owningPlayer = self.getVar("owningPlayer")
     state.isAi = self.getVar("isAi")
     state.strikeTargets = self.getTable("StrikeTargets")
+    state.hotacAI = self.getTable("HotacAI")
     state.uiData = self.getTable("UiData")
 
     if state.uiData and state.uiData.name then
@@ -654,6 +661,7 @@ function onLoad(savedData)
         self.setVar("owningPlayer", state.owningPlayer)
         self.setVar("isAi", state.isAi)
         self.setTable("StrikeTargets", state.strikeTargets)
+        self.setTable("HotacAI", state.hotacAI)
         self.interactable = state.interactable or false
         for _, guid in ipairs(state.tokenData.tokens) do
             Global.call('API_AssignToken', { token = getObjectFromGUID(guid), ship = self })

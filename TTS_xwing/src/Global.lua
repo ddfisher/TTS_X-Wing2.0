@@ -120,6 +120,10 @@ local Dim = require("Dim")
 
 -- AI behaviour sets
 local BehaviourDB = require("Game.HotAC.AI.BehaviourDB")
+local AiController = require("Game.HotAC.AI.AiController")
+local AiBehaviour = require("Game.HotAC.AI.AiBehaviour")
+local AiGeometry = require("Game.HotAC.AI.AiGeometry")
+local AiTargeting = require("Game.HotAC.AI.AiTargeting")
 
 -- Dice control and dice_statistics
 local DiceControlModule = require("Game.Component.Dice.DiceControl")
@@ -413,6 +417,8 @@ XW_cmd.Process = function(obj, cmd)
         AIModule.EnableStrikeAI(obj, cmd)
     elseif type == 'AI' then
         AIModule.EnableAI(obj, cmd)
+    elseif type == 'AIConfig' then
+        AIModule.ConfigCommand(obj, cmd)
     elseif type == 'rotate' then
         DialModule.RotateArc(obj, cmd)
     elseif type == 'turretarc' then
@@ -514,6 +520,10 @@ AIModule.current_move.Reset = function()
     AIModule.current_move.probes = {}
     AIModule.current_move.action_stack = {}
     AIModule.current_move.actions = {}
+    AIModule.current_move.plan = nil
+    AIModule.current_move.onDone = nil
+    AIModule.current_move.collidedEnemy = false
+    AIModule.current_move.ship = nil
 end
 AIModule.current_move.Reset()
 
@@ -521,6 +531,7 @@ AIModule.current_move.Reset()
 
 -- Possible commands supported by the AI module
 XW_cmd.AddCommand('ai', 'AI')                    -- Enables the AI on the selected ship
+XW_cmd.AddCommand('ai .+', 'AIConfig')           -- AI settings: ai attack|strike X|escort X|flee [edge|X]|formation X|number N|status
 XW_cmd.AddCommand('[sS]trike[ ]*.*', 'StrikeAI') -- List of Strike AI Targets
 
 -- Description function to add the AI functions to a ship
@@ -534,6 +545,14 @@ AIModule.EnableAI = function(ship, command)
         ship.AddContextMenuItem("AI move only",
             function(argument)
                 Global.call("PerformAIManeuver", { ['ship'] = ship, ['take_action'] = false })
+            end, false)
+        ship.AddContextMenuItem("AI status",
+            function(argument)
+                Global.call("AIShowStatus", { ['ship'] = ship })
+            end, false)
+        ship.AddContextMenuItem("AI hit by Rebel",
+            function(argument)
+                Global.call("AIBreakFormation", { ['ship'] = ship })
             end, false)
     end
 end
@@ -557,6 +576,9 @@ AIModule.EnableStrikeAI = function(ship, cmd)
         end
 
         -- Check if any valid targets were added
+        local config = ship.getTable('HotacAI') or {}
+        config.behaviour = (#targets > 0) and 'strike' or 'attack'
+        ship.setTable('HotacAI', config)
         if #targets > 0 then
             ship.setTable('StrikeTargets', targets)
             printToAll(tostring(ship.getName()) .. " has Strike Target list: " .. table.concat(targets, ", "),
@@ -614,20 +636,15 @@ AIModule.TargetSelectionFunctions.ClosestInArc = function(ship)
     return nil
 end
 
+-- "Nearest" (p19): the nearest in the shortest range band, then the one most
+-- nearly dead ahead; touching targets only if nothing else is in range
 AIModule.TargetSelectionFunctions.Closest = function(ship)
-    local potential_targets = ArcCheck.GetPotentialTargets(ship, AIModule.max_distance)
-
-    local closest_distance = nil
-    local closest_target = nil
-    for i, target in pairs(potential_targets) do
-        local distance = Vect.Length(ship.getPosition() - target.GetPosition())
-        if closest_distance == nil or distance < closest_distance then
-            closest_distance = distance
-            closest_target = target
-        end
+    local candidates = {}
+    for _, target in pairs(ArcCheck.GetPotentialTargets(ship, AIModule.max_distance)) do
+        table.insert(candidates, AIModule.NearestCandidate(ship, target))
     end
-
-    return closest_target
+    local nearest = AiTargeting.nearest(candidates)
+    return nearest and nearest.ship or nil
 end
 
 AIModule.TargetSelectionFunctions.LockedInRange = function(ship)
@@ -800,23 +817,358 @@ AIModule.TargetForStrikeAI = function(ship)
 end
 
 
---[[ AI maneuver selection
+--[[ AI activation
 
-The maneuver selection is the main submodule of the AI, as well as the one that
-ties most of the others together. It is home to one of the entry points,
-"PerformAIManever". The main function, AIModule.PerformManeuver, uses the
-target selection functions to pick a target, then plots a maneuver based on
-the move tables in BehaviourDB.ttslua. It also cover stress, ion, and obstacle
-avoidance.
+An AI ship's activation follows the HotAC Campaign Book (pp. 19-23), as the
+xwing-hotac play engine does: select a target (or, for Flee AI, the edge or
+point it's fleeing to), roll its maneuver on the statcard's table, keep to the
+board, swerve around obstacles, move, then take its actions. Formations share
+their first ship's target and maneuver.
+
+The rules live in Game/HotAC/AI/AiController.lua and its helpers, which are
+plain Lua and tested outside TTS (Test/HotAC/AI). AIModule.world below is how
+they see the table; AIModule.PerformManeuver carries out their plan with the
+mod's movement and token code.
 
 Worth noting is that due to having to wait for ships to finish moving, part of
 the functionality of AIModule.PerformManeuver had to be split out to a callback
 function, AIModule.ManeuverPostShipRest. This handles everything after the
 maneuver is executed, including calling the action submodule.
 
-It also includes various helper functions for searching through and transforming
-manveuvers.
+Entry points:
+    PerformAIManeuver({ship, take_action}): one ship (its context menu)
+    AIActivateNextInitiative(): every AI ship at the next Initiative, in order
+    AIActivateAll(): every AI ship still to activate this round, in order
+    AINewRound(): start a new round of AI activations
+    SetHotacAI({ship, config}): set a ship's AI settings (mission setup)
 ]]
+
+AIModule.YELLOW = { 1.0, 1.0, 0.2, 0.9 }
+AIModule.GREY = { 0.7, 0.7, 0.7, 0.9 }
+-- What an AI ship is after stands out in the chat in this colour (BBCode hex)
+AIModule.TARGET_HEX = 'FF7070'
+-- Set to true (the host types /execute AIModule.verbose = true in the chat) to also show how
+-- each AI ship chose its maneuver: arcs, ranges, tables and rolls
+AIModule.verbose = false
+
+local function aiSay(text)
+    printToAll(text, AIModule.YELLOW)
+end
+
+-- One chat line for an AI ship's activation:
+-- "Alpha 2 (Attack AI, formation Alpha) targets X-Wing; flies its formation's maneuver"
+AIModule.ActivationLine = function(name, label, goal, notes)
+    local line = string.format('%s (%s)', name, label)
+    if goal then
+        line = line .. ' ' .. goal.verb .. ' [' .. AIModule.TARGET_HEX .. ']' .. tostring(goal.name) .. '[-]'
+    end
+    if notes and #notes > 0 then
+        line = line .. (goal and '; ' or ': ') .. table.concat(notes, '; ')
+    end
+    return line
+end
+
+local function igu2mm(v)
+    return Dim.Convert_igu_mm(v)
+end
+
+local function trimText(s)
+    return (s or ''):match('^%s*(.-)%s*$')
+end
+
+-- Cached lookups for one decision: positions and probes don't change while the AI thinks
+AIModule.cache = {}
+AIModule.ClearCache = function()
+    AIModule.cache = { info = {}, final = {}, probe = {} }
+end
+AIModule.ClearCache()
+
+AIModule.IsAIShip = function(obj)
+    return obj ~= nil and ObjType.IsOfType(obj, 'ship') and obj.getVar('isAi') == true
+end
+
+-- The HotAC mat's edges, in mm (nil outside the HotAC layouts)
+AIModule.Board = function()
+    local ok, hotac = pcall(IsHotACLayout)
+    if not ok or not hotac then
+        return nil
+    end
+    local mat = getObjectFromGUID('79e109')
+    if mat == nil then
+        return nil
+    end
+    local b = mat.getBounds()
+    local cx, cz = b.center[1] or b.center.x, b.center[3] or b.center.z
+    local hx, hz = (b.size[1] or b.size.x) / 2, (b.size[3] or b.size.z) / 2
+    return { minX = igu2mm(cx - hx), maxX = igu2mm(cx + hx), minZ = igu2mm(cz - hz), maxZ = igu2mm(cz + hz) }
+end
+
+-- Anything on the table named (or with the GUID) one of these
+AIModule.FindNamedObjects = function(names, shipsOnly)
+    local found = {}
+    if #names == 0 then
+        return found
+    end
+    for _, obj in ipairs(getAllObjects()) do
+        if (not shipsOnly) or ObjType.IsOfType(obj, 'ship') then
+            if AiBehaviour.isObjective(names, trimText(obj.getName()), obj.getGUID()) then
+                table.insert(found, obj)
+            end
+        end
+    end
+    return found
+end
+
+AIModule.world = {}
+local world = AIModule.world
+
+world.info = function(ship)
+    local guid = ship.getGUID()
+    local cached = AIModule.cache.info[guid]
+    if cached then
+        return cached
+    end
+    local pos, rot = ship.getPosition(), ship.getRotation()
+    local data = ship.getTable('Data') or {}
+    local info = {
+        id = guid,
+        name = ship.getName(),
+        pose = { x = igu2mm(pos[1]), z = igu2mm(pos[3]), rot = rot[2] },
+        size = data.Size or 'small',
+        moveSet = data.moveSet or {},
+        init = tonumber(data.initiative) or 0,
+        config = ship.getTable('HotacAI') or {},
+        strikeTargets = ship.getTable('StrikeTargets'),
+    }
+    if AIModule.IsAIShip(ship) then
+        info.stress = TokenModule.GetShipTokenCount(ship, 'Stress')
+        info.ionised = AIModule.IsIonised(ship)
+    end
+    AIModule.cache.info[guid] = info
+    return info
+end
+
+world.aiShips = function()
+    local out = {}
+    for _, obj in ipairs(getAllObjects()) do
+        if AIModule.IsAIShip(obj) then
+            table.insert(out, obj)
+        end
+    end
+    return out
+end
+
+world.board = AIModule.Board
+
+world.behaviour = function(ship)
+    return BehaviourDB.GetRuleSet().GetShipBehaviour(ship)
+end
+
+world.ruleSet = function()
+    return BehaviourDB.GetRuleSet()
+end
+
+-- Attack AI: the statcard's target priorities
+world.selectTarget = function(ship)
+    local behaviour = world.behaviour(ship)
+    for _, fname in ipairs(behaviour.target_selection or { 'ClosestInArc', 'Closest' }) do
+        local f = AIModule.TargetSelectionFunctions[fname]
+        local target = f and f(ship)
+        if target ~= nil then
+            return target
+        end
+    end
+    return nil
+end
+
+-- A Strike or Escort ship's objective, if it's a ship in play: one it has locked, else the nearest
+world.strikeTarget = function(ship, objectives)
+    local cands = {}
+    for _, obj in ipairs(AIModule.FindNamedObjects(objectives, true)) do
+        if obj ~= ship then
+            local ok, locked = pcall(AIModule.HasTargetLockOnShip, ship, obj)
+            if ok and locked then
+                return obj
+            end
+            table.insert(cands, AIModule.NearestCandidate(ship, obj))
+        end
+    end
+    local best = AiTargeting.nearest(cands)
+    return best and best.ship or nil
+end
+
+-- Any object an objective names (a station, a token marking an escape area)
+-- (not a card or a dial named after a destroyed ship, and on the board when there is one)
+world.findObject = function(names)
+    local board = AIModule.Board()
+    for _, obj in ipairs(AIModule.FindNamedObjects(names, false)) do
+        if obj.tag ~= 'Card' and obj.tag ~= 'Deck' then
+            local p = world.position(obj)
+            if board == nil or (p.x >= board.minX and p.x <= board.maxX and p.z >= board.minZ and p.z <= board.maxZ) then
+                return obj
+            end
+        end
+    end
+    return nil
+end
+
+world.nameOf = function(obj)
+    local ok, name = pcall(function() return obj.getName() end)
+    return ok and name ~= '' and name or nil
+end
+
+world.position = function(obj)
+    local pos = obj.getPosition()
+    return { x = igu2mm(pos[1]), z = igu2mm(pos[3]) }
+end
+
+world.getShip = function(guid)
+    return getObjectFromGUID(guid)
+end
+
+world.targetBearing = function(ship, target)
+    return AIModule.TargetBearing(ship, target)
+end
+
+world.finalPose = function(ship, code)
+    local key = ship.getGUID() .. ':' .. code
+    if AIModule.cache.final[key] == nil then
+        local fin = MoveModule.GetFinalPosData(code, ship, true)
+        local p = fin.finPos or { pos = ship.getPosition(), rot = ship.getRotation() }
+        AIModule.cache.final[key] = { x = igu2mm(p.pos[1]), z = igu2mm(p.pos[3]), rot = p.rot[2] }
+    end
+    return AIModule.cache.final[key]
+end
+
+-- The full move's probe: what it would overlap (obstacles, ships)
+AIModule.Probe = function(ship, code)
+    local key = ship.getGUID() .. ':' .. code
+    if AIModule.cache.probe[key] == nil then
+        local info = MoveData.DecodeInfo(code, ship)
+        AIModule.cache.probe[key] = MoveModule.MoveProbe.TryFullMove(info, ship, MoveModule.GetFullMove)
+    end
+    return AIModule.cache.probe[key]
+end
+
+world.hitsObstacle = function(ship, code)
+    return AIModule.Probe(ship, code).collObs
+end
+
+-- Whether an obstacle the maneuver would overlap makes the AI swerve: not a gas cloud (p32)
+world.blocksMove = function(ship, code)
+    local probe = AIModule.Probe(ship, code)
+    for _, obs in ipairs(probe.collObsList or (probe.collObs and { probe.collObs }) or {}) do
+        if not tostring(obs.getName()):find('Gas Cloud') then
+            return true
+        end
+    end
+    return false
+end
+
+world.startsOnObstacle = function(ship)
+    local here = { pos = ship.getPosition(), rot = ship.getRotation() }
+    return #MoveModule.CheckMineAndObstacleCollisions(ship, here, false, nil) > 0
+end
+
+world.range = function(a, b)
+    local closest = ArcCheck.GetDistanceBetweenShips(a, b)
+    if closest == nil then
+        return 99
+    end
+    if igu2mm(closest.length) <= 0.5 then
+        return 0
+    end
+    return closest.range
+end
+
+world.d6 = function()
+    return math.random(6)
+end
+
+world.setConfig = function(ship, config)
+    ship.setTable('HotacAI', config)
+    AIModule.cache.info[ship.getGUID()] = nil
+end
+
+world.say = aiSay
+
+-- "Nearest" (p19) measuring for one target: its range band, base-to-base distance, and angle off dead ahead
+AIModule.NearestCandidate = function(ship, target)
+    local closest = ArcCheck.GetDistanceBetweenShips(ship, target)
+    local me, it = world.info(ship), world.info(target)
+    local length = closest and igu2mm(closest.length) or math.huge
+    local range = closest and closest.range or 99
+    if length <= 0.5 then
+        range = 0
+    end
+    return { id = it.id, ship = target, range = range, distance = length, angle = AiGeometry.bearing(me.pose, it.pose) }
+end
+
+-- Which of the AI's tables a target ship is in, its range, and whether it's closing (p20)
+AIModule.TargetBearing = function(ship, target_ship)
+    local rule_set = BehaviourDB.GetRuleSet()
+    local me, it = world.info(ship), world.info(target_ship)
+    local angle_to_target = AiGeometry.bearing(me.pose, it.pose)
+    local target_arc, arc_parts = nil, nil
+    local ship_size = me.size
+
+    if rule_set.usesBullseyeArc then
+        -- First do a check to see if the ship is in our bullseye.
+        -- Move the bullseye position ahead because it's in the middle of
+        -- range ruler rather than one end.
+        local bullseye_position = vector(ArcCheck.bullseye_data.pos[ship_size][1],
+            ArcCheck.bullseye_data.pos[ship_size][2],
+            ArcCheck.bullseye_data.pos[ship_size][3] + Dim.Convert_mm_igu(AIModule.max_distance / 2) -
+            (ArcCheck.bullseye_data.size[3] / 2))
+        local bullseye_targets = ArcCheck.GetBullseyeTargets(ship, bullseye_position, AIModule.max_distance)
+        for _, bullseye_target in pairs(bullseye_targets) do
+            if bullseye_target == target_ship then
+                target_arc = 'bullseye'
+                arc_parts = { 'front' }
+                break
+            end
+        end
+    end
+    if target_arc == nil then
+        local arc_result = rule_set.degreesToArc(angle_to_target)
+        target_arc = arc_result.target_arc
+        arc_parts = arc_result.arc_parts
+    end
+
+    -- the range, measured from the sides of the AI ship facing the target
+    local own_line_segments = {}
+    local target_line_segments = {}
+    for _, arc in ipairs(arc_parts) do
+        for _, segment in ipairs(ArcCheck.GetOwnArcLineSegments(ship, ArcCheck.arc_line_segments[ship_size][arc]["segments"])) do
+            table.insert(own_line_segments, segment)
+        end
+        for _, segment in ipairs(ArcCheck.GetTargetLineSegmentsInArc(ship, target_ship, ArcCheck.arc_line_segments[ship_size][arc]["degrees"])) do
+            table.insert(target_line_segments, segment)
+        end
+    end
+    local target_range = nil
+    if #target_line_segments ~= 0 then
+        local closest = ArcCheck.GetDistanceBetweenLineSegments(own_line_segments, target_line_segments)
+        target_range = closest.range
+        if igu2mm(closest.length) <= 0.5 then
+            target_range = 0
+        end
+    end
+    if target_range ~= 0 and world.range(ship, target_ship) == 0 then
+        target_range = 0
+    end
+
+    -- Closing: the AI ship is in front of the line across the front of the target's base (p20)
+    local closing = AiGeometry.inFrontOf(it.pose, it.size, me.pose)
+    return { arc = target_arc, range = target_range, closing = closing, angle = angle_to_target }
+end
+
+-- The controller, with its round state (saved with the game)
+AIModule.state = AiController.newState()
+AIModule.Controller = function()
+    return AiController.new(AIModule.world, AIModule.state)
+end
+
 function PerformAIManeuver(args)
     local ship = args.ship
     local take_action = args.take_action
@@ -824,408 +1176,174 @@ function PerformAIManeuver(args)
     AIModule.PerformManeuver(ship, take_action)
 end
 
-AIModule.PerformManeuver = function(ship, take_action)
+-- An obstacle the ship will overlap: what it does to an AI ship (the effects
+-- after the move are in ManeuverPostShipRest)
+AIModule.ObstacleEffect = function(ship, obstacle)
+    local obstacle_name = obstacle.getName()
+    if obstacle_name:find('Asteroid') then
+        -- Asteroid: Suffer 1 Hit damage and roll one attack die. On a Hit/Crit suffer 1 Hit damage
+        aiSay(ship.GetName() ..
+            ' has collided with an Asteroid. Suffer 1 Hit damage and roll an attack die, suffer 1 additional Hit damage if a Hit or Critical is rolled.')
+        return 'asteroid'
+    elseif obstacle_name:find('Debris') then
+        -- Debris cloud: Take 1 Stress (happens in ManeuverPostShipRest), and roll one attack die. On a Hit suffer 1 Hit damage, on a Crit suffer 1 Crit damage
+        aiSay(ship.GetName() ..
+            ' has collided with a Debris Field. Roll an attack die and suffer 1 Hit damage if a Hit is rolled or 1 Critical damage if a Critical is rolled.')
+        return 'debris_field'
+    elseif obstacle_name:find('Gas Cloud') then
+        -- Gas cloud: Break All Locks, gain 1 Strain (happens in ManeuverPostShipRest), and roll one attack die. On a Hit gain 1 Ion. On a Crit gain 3 Ion
+        aiSay(ship.GetName() ..
+            ' has collided with a Gas Cloud. Break all Locks and roll an attack die, gain 1 Ion if a Hit is rolled or 3 Ions if a Critical is rolled.')
+        return 'gas_cloud'
+    elseif obstacle_name:find('Loose Cargo') then
+        -- Loose Cargo: Take 1 Strain (happens in ManeuverPostShipRest), and roll one attack die. On a Hit/Crit take 1 Stress
+        aiSay(ship.GetName() ..
+            ' has collided with a Loose Cargo. Roll an attack die and gain 1 Stress if if a Hit or Critical is rolled.')
+        return 'Loose Cargo'
+    elseif obstacle_name:find('Spare') then
+        -- Spare Parts: Take 1 Strain (happens in ManeuverPostShipRest), and roll one attack die. On a Hit/Crit take 1 Stress
+        aiSay(ship.GetName() ..
+            ' has collided with Spare Parts. Roll an attack die and gain 1 Stress if if a Hit or Critical is rolled.')
+        return 'Spare'
+    elseif obstacle_name:find('Chaff') then
+        -- Electro-chaff Cloud: Break All Locks, gain 1 Jam, and roll one attack die. On a Hit/Crit gain 1 Stress
+        aiSay(ship.GetName() ..
+            ' has collided with an Electro-chaff Cloud. Break all Locks, gain 1 Jam token, and roll an attack die. Gain 1 Stress if a Hit or Critical is rolled.')
+        return 'chaff_cloud'
+    elseif obstacle_name:find('Blaze') then
+        -- Blaze: Roll one attack die. On a Hit/Crit suffer 1 Hit damage, on a Focus it gains 1 Stress token
+        aiSay(ship.GetName() ..
+            ' has collided with a Blaze. Roll an attack die, suffer 1 Hit damage if a Hit or Critical is rolled, or gain 1 Stress if a Focus is rolled.')
+        return 'Blaze'
+    end
+    aiSay(ship.GetName() .. ' overlaps ' .. obstacle_name .. ': resolve its effects.')
+    return true
+end
+
+-- One AI ship's activation. onDone(ship) is called once it has moved, taken
+-- its actions and checked its formation (or straight away if it can't act).
+-- Returns false if it couldn't start.
+AIModule.PerformManeuver = function(ship, take_action, onDone)
     if AIModule.current_move.in_progress then
-        printToAll("Can't perform AI maneuver while another ship is moving.", color(1.0, 1.0, 0.2, 0.9))
-        return
+        printToAll("Can't perform AI maneuver while another ship is moving.", AIModule.YELLOW)
+        return false
+    end
+    if take_action == nil then
+        take_action = true
     end
 
-    --AIModule.ValidateMoveTables(ship)
+    AIModule.ClearCache()
     AIModule.current_move.Reset()
-    AIModule.current_move.stress_count = TokenModule.GetShipTokenCount(ship, "Stress")
+    AIModule.current_move.onDone = onDone
     AIModule.current_move.take_action = take_action
-    local stress = AIModule.current_move.stress_count > 0
+    AIModule.current_move.ship = ship
 
-    local rule_set = BehaviourDB.GetRuleSet()
-
-    local ship_id = ship.getTable('Data')['shipId']
-    local ship_behaviour = rule_set.GetShipBehaviour(ship)
-
-    if ship_behaviour ~= nil then
-        printToAll('Performing AI routine for ' .. ship.GetName(), color(1.0, 1.0, 0.2, 0.9))
-        local move_code = nil
-
-        -- Find this ship's target.
-        local target_ship = AIModule.TargetForStrikeAI(ship)
-        if (target_ship == nil) then
-            for _, target_selection_function in ipairs(ship_behaviour.target_selection) do
-                target_ship = AIModule.TargetSelectionFunctions[target_selection_function](ship)
-                if target_ship ~= nil then
-                    break
-                end
-            end
-        end
-        AIModule.current_move.target = target_ship
-
-        -- Check if we're ionised.
-        local is_ionised = AIModule.IsIonised(ship)
-        AIModule.current_move.is_ionised = is_ionised
-
-        if target_ship == nil then
-            -- TODO: This is undefined behaviour, and highly unlikely to happen.
-            -- Should it default to a 2 straight?
-            printToAll('Failed to find target')
-        elseif is_ionised == true then
-            move_code = 's1'
-            printToAll('Ionised, skipping movement selection')
-        else
-            -- Find out the arc that the target is in.
-            local target_arc = nil
-            local arc_parts = nil
-
-            local ship_size = ship.getTable("Data").Size or 'small'
-            if rule_set.usesBullseyeArc then
-                -- First do a check to see if the ship is in our bullseye.
-                -- Move the bullseye position ahead because it's in the middle of
-                -- range ruler rather than one end. Could this be moved into the
-                -- GetBullseyeTargets function?
-                local bullseye_position = vector(ArcCheck.bullseye_data.pos[ship_size][1],
-                    ArcCheck.bullseye_data.pos[ship_size][2],
-                    ArcCheck.bullseye_data.pos[ship_size][3] + Dim.Convert_mm_igu(AIModule.max_distance / 2) -
-                    (ArcCheck.bullseye_data.size[3] / 2))
-                local bullseye_targets = ArcCheck.GetBullseyeTargets(ship, bullseye_position, AIModule.max_distance)
-                for i, bullseye_target in pairs(bullseye_targets) do
-                    if bullseye_target == target_ship then
-                        target_arc = 'bullseye'
-                        arc_parts = { 'front' }
-                        break
-                    end
-                end
-            end
-
-            if target_arc == nil then
-                -- We have our target ship. Now we do some vector maths to get
-                -- the angle pointing from our ship to the target ship.
-                local ship_facing = Vect.RotateDeg({ 0, 0, -1 }, ship.GetRotation().y)
-                local ship_to_target = target_ship.GetPosition() - ship.getPosition()
-                local angle_to_target = Vect.AngleDeg(ship_facing, ship_to_target)
-
-                -- angleToTarget is normalised between 0 and 180, to work out if
-                -- if it's pointing to our left or our right we need to get the
-                -- dot product of the shipToTarget vector and the tangent to our
-                -- facing.
-                local ship_facing_tangent = { ship_facing[3], 0, -ship_facing[1] }
-                local tangent_dot_product = Vect.DotProd(ship_to_target, ship_facing_tangent)
-                if tangent_dot_product < 0 then
-                    angle_to_target = angle_to_target * -1
-                end
-
-                arc_result = rule_set.degreesToArc(angle_to_target)
-                target_arc = arc_result.target_arc
-                arc_parts = arc_result.arc_parts
-            end
-
-            -- Find the range bracket - one of closing, fleeing, distant, or
-            -- stress.
-            local range_bracket = nil
-            if stress then
-                range_bracket = 'stress'
-                printToAll(' Selected target: ' ..
-                    target_ship.getName() .. ', in the ' .. target_arc .. ' arc, while stressed.')
-            else
-                local target_range = nil
-                -- Find the range, if we haven't got it already.
-                -- TODO: If a ship is at range 0, then treat it as range 1 and
-                -- behind our ship. (pg 19, "Touching")
-                if target_range == nil then
-                    -- TODO: Wrap up this code in a re-useable function
-                    local own_line_segments = {}
-                    for i, arc in ipairs(arc_parts) do
-                        local segments = ArcCheck.GetOwnArcLineSegments(ship,
-                            ArcCheck.arc_line_segments[ship_size][arc]["segments"])
-                        for k, segment in ipairs(segments) do
-                            table.insert(own_line_segments, segment)
-                        end
-                    end
-
-                    local target_line_segments = {}
-                    for i, arc in ipairs(arc_parts) do
-                        local segments = ArcCheck.GetTargetLineSegmentsInArc(ship, target_ship,
-                            ArcCheck.arc_line_segments[ship_size][arc]["degrees"])
-                        for k, segment in ipairs(segments) do
-                            table.insert(target_line_segments, segment)
-                        end
-                    end
-
-                    if #target_line_segments ~= 0 then
-                        local closest = nil
-                        closest, _ = ArcCheck.GetDistanceBetweenLineSegments(own_line_segments, target_line_segments)
-                        target_range = closest.range
-                    end
-                end
-
-                -- If we're at range 2, then we need to check if the target is
-                -- moving towards us (closing) or moving away from us (fleeing)
-                target_closing = nil
-                closing_text = '.'
-                if target_range == 2 then
-                    local target_ship_facing = Vect.RotateDeg({ 0, 0, -1 }, target_ship.GetRotation().y)
-                    local target_to_ship = ship.getPosition() - target_ship.GetPosition()
-                    local angle_to_ship = Vect.AngleDeg(target_ship_facing, target_to_ship)
-
-                    if (angle_to_ship < 90) then
-                        target_closing = true
-                        closing_text = ' and closing.'
-                    else
-                        target_closing = false
-                        closing_text = ' and fleeing.'
-                    end
-                end
-
-                printToAll(' Selected target: ' ..
-                    target_ship.getName() ..
-                    ', in the ' .. target_arc .. ' arc at range ' .. tostring(target_range) .. closing_text)
-
-                -- Get the move for our situation.
-                -- Convert our target's range and facing into a range bracket.
-                range_bracket = 'distant'
-                if (target_range <= 1 or (target_range == 2 and target_closing == true)) then
-                    range_bracket = 'near'
-                elseif (target_range == 3 or (target_range == 2 and target_closing == false)) then
-                    range_bracket = 'far'
-                end
-            end
-
-            -- Check if we need to flip the facing and the final move.
-            local flip_move = ship_behaviour.move_table[target_arc] == nil
-            if (flip_move) then
-                target_arc = rule_set.flipArc(target_arc)
-            end
-
-            -- Roll the d6, and keep substracting 1 until we find a move.
-            local d6_roll = math.random(6)
-            while move_code == nil and d6_roll > 0 do
-                move_code = ship_behaviour.move_table[target_arc][range_bracket][d6_roll]
-                d6_roll = d6_roll - 1
-            end
-
-            -- If we had to flip the arc, then also flip the resulting move.
-            if (flip_move) then
-                if string.find(move_code, 'l') then
-                    move_code = string.gsub(move_code, 'l', 'r')
-                elseif string.find(move_code, 'r') then
-                    move_code = string.gsub(move_code, 'r', 'l')
-                end
-            end
-        end
-
-        AIModule.current_move.move_code = move_code
-
-        if move_code ~= nil then
-            -- Check for collisions.
-            local move_info = MoveData.DecodeInfo(move_code, ship)
-            local probe_data = MoveModule.MoveProbe.TryFullMove(move_info, ship, MoveModule.GetFullMove)
-            AIModule.current_move.collision = probe_data.collObj ~= nil
-            if probe_data.collObs ~= nil then
-                printToAll(' Tried ' .. move_code .. ', hit an obstacle')
-                AIModule.current_move.obstacle = true
-                -- We've hit an obstacle! If we aren't ionised then We'll try to
-                -- swerve.
-                if is_ionised == false then
-                    -- We pick up to two maneuvers that are the closest to our
-                    -- current maneuver, and possible for our ship and stress
-                    -- level. Whichever of these will get us closer to our
-                    -- target is the one that we try. If that move avoids an
-                    -- obstacle, then we choose it instead, otherwise we stick
-                    -- with our original maneuver.
-                    -- TODO: deal with reverse moves
-                    local potential_swerve_moves = {}
-
-                    local selected_swerve_move_code = nil
-                    local non_colliding_move_codes = {}
-                    if improved_ai then
-                        selected_move_through_manouvre = nil
-                        if move_info.type == 'straight' then
-                            potential_swerve_moves = { 'bl' .. swerve_speed, 'br' .. swerve_speed }
-                        elseif move_info.type == 'bank' then
-                            potential_swerve_moves = { 't' .. string.sub(move_info.dir, 1, 1) .. swerve_speed, 's' ..
-                            swerve_speed }
-                        elseif move_info.type == 'turn' then
-                            potential_swerve_moves = { 'b' .. string.sub(move_info.dir, 1, 1) .. swerve_speed }
-                        end
-                        local valid_moves = AIModule.TrySwerveOptions(ship, potential_swerve_moves, stress == false)
-
-                        for _, valid_move in pairs(valid_moves) do
-                            local swerve_probe_data = MoveModule.MoveProbe.TryFullMove(valid_move, ship,
-                                MoveModule.GetFullMove)
-                            if swerve_probe_data.collObs == nil then
-                                table.insert(non_colliding_move_codes, swerve_move_info)
-                            elseif swerve_probe_data then
-                            end
-                        end
-                    else
-                        local swerve_speed = tostring(math.max(1, math.min(3, move_info.speed)))
-                        if move_info.type == 'straight' then
-                            potential_swerve_moves = { 'bl' .. swerve_speed, 'br' .. swerve_speed }
-                        elseif move_info.type == 'bank' then
-                            potential_swerve_moves = { 't' .. string.sub(move_info.dir, 1, 1) .. swerve_speed, 's' ..
-                            swerve_speed }
-                        elseif move_info.type == 'turn' then
-                            potential_swerve_moves = { 'b' .. string.sub(move_info.dir, 1, 1) .. swerve_speed }
-                        end
-
-                        local swerve_moves = {}
-                        for _, potential_swerve_move_code in ipairs(potential_swerve_moves) do
-                            -- If we can't do this move, then get the closest move that
-                            -- we can do and try that instead. This may be multiple
-                            -- moves, for example if a two-bank is impossible then we
-                            -- may be able to try a one-bank and a three-bank. They're
-                            -- both the same distance from the original so we'll try
-                            -- both.
-                            local nearest_move_codes = AIModule.GetNearestMoves(ship, potential_swerve_move_code,
-                                stress == false)
-                            for _, nearest_move_code in ipairs(nearest_move_codes) do
-                                table.insert(swerve_moves, nearest_move_code)
-                            end
-                        end
-
-                        -- Loop through all of the possible swerve moves, and find out
-                        -- which one will get us the closest to our target. This is the
-                        -- maneuver that we'll try again with.
-                        local closest_swerve_move_code = nil
-                        local closest_swerve_distance = nil
-                        for _, swerve_move_code in ipairs(swerve_moves) do
-                            local post_swerve = MoveModule.GetFullMove(swerve_move_code, ship)
-                            local post_swerve_position = Vector(post_swerve.pos[1], post_swerve.pos[2],
-                                post_swerve.pos[3])
-                            local distance = Vect.Length(post_swerve_position - target_ship.GetPosition())
-                            if closest_swerve_distance == nil or distance < closest_swerve_distance then
-                                closest_swerve_distance = distance
-                                selected_swerve_move_code = swerve_move_code
-                            end
-                        end
-                    end
-
-                    if selected_swerve_move_code ~= nil then
-                        local swerve_move_info = MoveData.DecodeInfo(selected_swerve_move_code, ship)
-                        local swerve_probe_data = MoveModule.MoveProbe.TryFullMove(swerve_move_info, ship,
-                            MoveModule.GetFullMove)
-                        if swerve_probe_data.collObs == nil then
-                            move_code = selected_swerve_move_code
-                            print(' Tried ' .. selected_swerve_move_code .. ', avoids the obstacle.')
-                            AIModule.current_move.obstacle = false
-                            AIModule.current_move.collision = swerve_probe_data.collObj ~= nil
-                        else
-                            print(' Tried ' .. selected_swerve_move_code .. ', still hits an obstacle.')
-
-                            local obstacle_name = swerve_probe_data.collObs.getName()
-                            if obstacle_name:find('Asteroid') then
-                                -- Asteroid: Suffer 1 Hit damage and roll one attack die. On a Hit/Crit suffer 1 Hit damage
-                                AIModule.current_move.obstacle = 'asteroid'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with an Asteroid. Suffer 1 Hit damage and roll an attack die, suffer 1 additional Hit damage if a Hit or Critical is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            elseif obstacle_name:find('Debris') then
-                                -- Debris cloud: Take 1 Stress (happens in ManeuverPostShipRest), and roll one attack die. On a Hit suffer 1 Hit damage, on a Crit suffer 1 Crit damage
-                                AIModule.current_move.obstacle = 'debris_field'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with a Debris Field. Roll an attack die and suffer 1 Hit damage if a Hit is rolled or 1 Critical damage if a Critical is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            elseif obstacle_name:find('Gas Cloud') then
-                                -- Gas cloud: Break All Locks, gain 1 Strain (happens in ManeuverPostShipRest), and roll one attack die. On a Hit gain 1 Ion. On a Crit gain 3 Ion
-                                AIModule.current_move.obstacle = 'gas_cloud'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with a Gas Cloud. Break all Locks and roll an attack die, gain 1 Ion if a Hit is rolled or 3 Ions if a Critical is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            elseif obstacle_name:find('Loose Cargo') then
-                                -- Loose Cargo: Take 1 Strain (happens in ManeuverPostShipRest), and roll one attack die. On a Hit/Crit take 1 Stress
-                                AIModule.current_move.obstacle = 'Loose Cargo'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with a Loose Cargo. Roll an attack die and gain 1 Stress if if a Hit or Critical is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            elseif obstacle_name:find('Spare') then
-                                -- Spare Parts: Take 1 Strain (happens in ManeuverPostShipRest), and roll one attack die. On a Hit/Crit take 1 Stress
-                                AIModule.current_move.obstacle = 'Spare'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with Spare Parts. Roll an attack die and gain 1 Stress if if a Hit or Critical is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            elseif obstacle_name:find('Chaff') then
-                                -- Electro-chaff Cloud: Break All Locks, gain 1 Jam, and roll one attack die. On a Hit/Crit gain 1 Stress
-                                AIModule.current_move.obstacle = 'chaff_cloud'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with an Electro-chaff Cloud. Break all Locks, gain 1 Jam token, and roll an attack die. Gain 1 Stress if a Hit or Critical is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            elseif obstacle_name:find('Blaze') then
-                                -- Blaze: Roll one attack die. On a Hit/Crit suffer 1 Hit damage, on a Focus it gains 1 Stress token
-                                AIModule.current_move.obstacle = 'Blaze'
-                                printToAll(
-                                    ship.GetName() ..
-                                    ' has collided with a Blaze. Roll an attack die, suffer 1 Hit damage if a Hit or Critical is rolled, or gain 1 Stress if a Focus is rolled.',
-                                    color(1.0, 1.0, 0.2, 0.9))
-                            end
-                        end
-                    end
-                end
-            end
-
-            -- TODO: Check for edge of table collision
-
-            AIModule.current_move.difficulty = 'b'
-
-            -- If we are ionised, then our move is always blue and we remove
-            -- all of our ion tokens. Otherwise, we check for our difficulty.
-            if is_ionised then
-                while TokenModule.GetShipTokenCount(ship, 'Ion') > 0 do
-                    -- BUG: This fails to identify the ion token stack if the
-                    -- ship has exactly two stress tokens. If this occurs, the
-                    -- ship also leaves behind the single remaining stress
-                    -- token. I've done a bit of debugging and it appears that
-                    -- when a token stack has "takeObject" called on it, it
-                    -- changes from a 'chip' type to a 'generic' type. This
-                    -- means that it isn't picked up by ObjType.GetNearOfType.
-                    -- This does correct itself if the tokens are moved around
-                    -- manually, so I assume that this is just a one-frame
-                    -- occurence that wouldn't matter if the AI wasn't doing
-                    -- everything at the same time. Potential fix: set
-                    -- '__XW_Token' on the token afterwards?
-                    DialModule.PerformAction(ship, 'Ion', ship.getVar('owningPlayer'), { ['remove'] = true })
-                end
-            else
-                AIModule.current_move.difficulty = AIModule.GetMoveDifficulty(ship, move_code)
-                if AIModule.current_move.difficulty == nil and ship_behaviour.special_move_difficulties then
-                    -- Check for special moves that aren't part of the moveSet (config enabled manouvres)
-                    AIModule.current_move.difficulty = ship_behaviour.special_move_difficulties[move_code] or 'w'
-                end
-            end
-            -- Remove tokens _before_ the move - if we wait till afterwards then
-            -- the tokens haven't caught up with the ship and the token module
-            -- doesn't count them.
-            if AIModule.current_move.difficulty == 'b' then
-                if stress then
-                    DialModule.PerformAction(ship, 'Stress', ship.getVar('owningPlayer'), { ['remove'] = true })
-                    AIModule.current_move.stress_count = AIModule.current_move.stress_count - 1
-                end
-                if TokenModule.GetShipTokenCount(ship, 'Strain') > 0 then
-                    DialModule.PerformAction(ship, 'Strain', ship.getVar('owningPlayer'), { ['remove'] = true })
-                end
-                if TokenModule.GetShipTokenCount(ship, 'Deplete') > 0 then
-                    DialModule.PerformAction(ship, 'Deplete', ship.getVar('owningPlayer'), { ['remove'] = true })
-                end
-            end
-
-            AIModule.current_move.in_progress = true
-            if MoveModule.PerformMove(move_code, ship, false, AIModule.ManeuverPostShipRest, true) == false then
-                -- If the PerformMove function retured false, then the ship
-                -- could not move at all. In this case the post-rest callback
-                -- won't be fired, so we'll call it ourselves. Also, just in
-                -- case, set the collision flag.
-                AIModule.current_move.collision = true
-                AIModule.ManeuverPostShipRest(ship)
-            end
-        end
-    else
-        printToAll('No AI routine found for ship ID ' .. tostring(ship_id), color(1.0, 1.0, 0.2, 0.9))
+    local ctl = AIModule.Controller()
+    local plan, err = ctl:plan(ship)
+    if plan == nil then
+        aiSay(err)
+        AIModule.state.activated[ship.getGUID()] = true
+        ctl:checkFormation(ship)
+        if onDone then onDone(ship) end
+        return true
     end
+
+    local info = world.info(ship)
+    aiSay(AIModule.ActivationLine(ship.getName(), AiBehaviour.label(info.config, info.strikeTargets), plan.goal, plan.notes))
+    if AIModule.verbose then
+        for _, line in ipairs(plan.debug or {}) do
+            printToAll('    ' .. line, AIModule.GREY)
+        end
+    end
+
+    if plan.destroyed then
+        aiSay(ship.getName() .. " can't stay on the board: it is destroyed. Remove it from play.")
+        AIModule.state.activated[info.id] = true
+        ctl:checkFormation(ship)
+        if onDone then onDone(ship) end
+        return true
+    end
+
+    local move_code = plan.move
+    AIModule.current_move.plan = plan
+    AIModule.current_move.move_code = move_code
+    AIModule.current_move.target = plan.target
+    AIModule.current_move.is_ionised = plan.ionised
+    AIModule.current_move.stress_count = info.stress or 0
+    AIModule.current_move.difficulty = plan.difficulty
+    if plan.obstacle ~= nil then
+        AIModule.current_move.obstacle = AIModule.ObstacleEffect(ship, plan.obstacle)
+    end
+    local probe = AIModule.Probe(ship, move_code)
+    AIModule.current_move.collision = probe.collObj ~= nil
+    AIModule.current_move.collidedEnemy = probe.collObj ~= nil and not AIModule.IsAIShip(probe.collObj)
+
+    -- If we are ionised, then our move is blue and we remove all of our ion
+    -- tokens. Remove tokens _before_ the move - if we wait till afterwards then
+    -- the tokens haven't caught up with the ship and the token module doesn't
+    -- count them.
+    if plan.ionised then
+        while TokenModule.GetShipTokenCount(ship, 'Ion') > 0 do
+            -- BUG: This fails to identify the ion token stack if the
+            -- ship has exactly two stress tokens. If this occurs, the
+            -- ship also leaves behind the single remaining stress
+            -- token. When a token stack has "takeObject" called on it, it
+            -- changes from a 'chip' type to a 'generic' type for a frame.
+            DialModule.PerformAction(ship, 'Ion', ship.getVar('owningPlayer'), { ['remove'] = true })
+        end
+    end
+    if plan.difficulty == 'b' then
+        if AIModule.current_move.stress_count > 0 then
+            DialModule.PerformAction(ship, 'Stress', ship.getVar('owningPlayer'), { ['remove'] = true })
+            AIModule.current_move.stress_count = AIModule.current_move.stress_count - 1
+        end
+        if TokenModule.GetShipTokenCount(ship, 'Strain') > 0 then
+            DialModule.PerformAction(ship, 'Strain', ship.getVar('owningPlayer'), { ['remove'] = true })
+        end
+        if TokenModule.GetShipTokenCount(ship, 'Deplete') > 0 then
+            DialModule.PerformAction(ship, 'Deplete', ship.getVar('owningPlayer'), { ['remove'] = true })
+        end
+    end
+
+    AIModule.current_move.in_progress = true
+    AIModule.WhenActivationEnds(ship)
+    if MoveModule.PerformMove(move_code, ship, false, AIModule.ManeuverPostShipRest, true) == false then
+        -- If the PerformMove function retured false, then the ship
+        -- could not move at all. In this case the post-rest callback
+        -- won't be fired, so we'll call it ourselves. Also, just in
+        -- case, set the collision flag.
+        AIModule.current_move.collision = true
+        AIModule.ManeuverPostShipRest(ship)
+    end
+    return true
+end
+
+-- Once the activation (the move, then the actions, which also wait for the
+-- ship to come to rest) is over: breaking formation, then onDone
+AIModule.WhenActivationEnds = function(ship)
+    local onDone = AIModule.current_move.onDone
+    local finish = function()
+        AIModule.ClearCache()
+        if ship ~= nil and not ship.isDestroyed() then
+            AIModule.Controller():checkFormation(ship)
+        end
+        if onDone then onDone(ship) end
+    end
+    Wait.condition(finish, function()
+        return AIModule.current_move.in_progress == false
+    end, 30, function()
+        aiSay(tostring(ship.getName()) .. "'s activation didn't finish; moving on.")
+        AIModule.current_move.in_progress = false
+        finish()
+    end)
 end
 
 AIModule.ManeuverPostShipRest = function(ship)
-    local action_selected = false;
+    if AIModule.current_move.ship ~= nil and ship ~= AIModule.current_move.ship then
+        return
+    end
+    local action_selected = false
+    local plan = AIModule.current_move.plan or {}
 
     if AIModule.current_move.obstacle == 'debris_field' then
         DialModule.PerformAction(ship, 'Stress', ship.getVar("owningPlayer"))
@@ -1233,10 +1351,30 @@ AIModule.ManeuverPostShipRest = function(ship)
         DialModule.PerformAction(ship, 'Strain', ship.getVar("owningPlayer"))
     end
 
-    if AIModule.current_move.difficulty == 'r' then
-        DialModule.PerformAction(ship, 'Stress', ship.getVar("owningPlayer"))
-    elseif AIModule.current_move.take_action == true and AIModule.current_move.stress_count == 0 and AIModule.current_move.collision == false and AIModule.current_move.obstacle == false then
-        if AIModule.current_move.is_ionised then
+    -- "If an AI ship executes a red maneuver, it does not receive a stress
+    -- token - simply skip its Action Selection step." (p20)
+    local may_act = AIModule.current_move.take_action == true and AIModule.current_move.stress_count == 0 and
+        AIModule.current_move.collision == false and AIModule.current_move.obstacle == false and
+        AIModule.current_move.difficulty ~= 'r'
+
+    AIModule.ClearCache()
+    local result = AIModule.Controller():afterMove(ship, plan, {
+        full = not AIModule.current_move.collision,
+        collidedEnemy = AIModule.current_move.collidedEnemy,
+        mayAct = may_act,
+    })
+
+    if result.escaped then
+        aiSay(string.format('%s flees off the %s edge: remove it from play.', ship.getName(),
+            AiGeometry.EDGE_NAMES[result.escaped] or result.escaped))
+    elseif AIModule.current_move.difficulty == 'r' then
+        aiSay(ship.getName() .. ' flew a red maneuver: action skipped')
+    elseif may_act then
+        if result.protect then
+            -- Escort AI: the Protect action on its escort target at range 1 (p19, p36)
+            DialModule.PerformAction(result.protect, 'Evade', result.protect.getVar('owningPlayer'))
+            aiSay(string.format('%s protects %s: it gains an evade token.', ship.getName(), result.protect.getName()))
+        elseif AIModule.current_move.is_ionised then
             -- Ionised ships can only perform a focus action, if possible.
             for _, action in pairs(ship.getTable('Data')['actSet']) do
                 if action == 'F' then
@@ -1260,6 +1398,198 @@ AIModule.ManeuverPostShipRest = function(ship)
         AIModule.current_move.in_progress = false
     end
 end
+
+--[[ Activating the AI ships in order
+
+AI ships activate in Initiative order, lowest first, before Rebel ships of the
+same Initiative; ships of the same Initiative go by the numbers on their bases
+(p17-18). "AI: activate next Initiative" moves every AI ship at the next
+Initiative, one after another, and stops so the Rebels at that Initiative can
+move. "AI: activate all" runs every AI ship still to activate this round.
+]]
+AIModule.sequence = { running = false }
+
+AIModule.RunSequence = function(ships, i, whenDone)
+    if i > #ships then
+        AIModule.sequence.running = false
+        if whenDone then whenDone() end
+        return
+    end
+    local ship = ships[i]
+    local next = function()
+        Wait.time(function() AIModule.RunSequence(ships, i + 1, whenDone) end, 0.5)
+    end
+    if ship == nil or ship.isDestroyed() or AIModule.state.activated[ship.getGUID()] then
+        next()
+        return
+    end
+    if not AIModule.PerformManeuver(ship, true, next) then
+        AIModule.sequence.running = false
+    end
+end
+
+AIModule.StartSequence = function(all)
+    if AIModule.sequence.running or AIModule.current_move.in_progress then
+        aiSay('The AI is still activating; wait for it to finish.')
+        return
+    end
+    AIModule.ClearCache()
+    local ctl = AIModule.Controller()
+    local ships, init
+    if all then
+        ships = ctl:remaining()
+    else
+        ships, init = ctl:nextStep()
+    end
+    if #ships == 0 then
+        local round = ctl:newRound()
+        aiSay(string.format('AI round %d begins.', round))
+        if all then
+            ships = ctl:remaining()
+        else
+            ships, init = ctl:nextStep()
+        end
+        if #ships == 0 then
+            aiSay('There are no AI ships in play. (Type "ai" in a ship\'s description to make it an AI ship.)')
+            return
+        end
+    end
+    AIModule.sequence.running = true
+    if not all then
+        aiSay(string.format('AI Initiative %d', init))
+    end
+    AIModule.RunSequence(ships, 1, function()
+        AIModule.ClearCache()
+        local nextShips, nextInit = AIModule.Controller():nextStep()
+        if all or #nextShips == 0 then
+            aiSay('The AI is done for this round. Rebels still to move go now.')
+        else
+            aiSay(string.format('AI Initiative %d done. Next: Rebels at Initiative %d or less, then AI Initiative %d.',
+                init, nextInit - 1, nextInit))
+        end
+    end)
+end
+
+function AIActivateNextInitiative()
+    AIModule.StartSequence(false)
+end
+
+function AIActivateAll()
+    AIModule.StartSequence(true)
+end
+
+function AINewRound()
+    if AIModule.sequence.running then
+        aiSay('The AI is still activating; wait for it to finish.')
+        return
+    end
+    aiSay(string.format('AI round %d begins: every AI ship can activate again.', AIModule.Controller():newRound()))
+end
+
+-- The Turn Marker was dropped on turn `turn`: the AI starts that round, unless
+-- it already has. (The AI starts the next round itself when every AI ship has
+-- activated and it's told to activate again, so the marker may be behind it.)
+-- Turn 1 after a later round is a new game: the marker's counter was reset.
+AIModule.ApplyTurn = function(turn)
+    local round = AIModule.Controller().state.round or 1
+    if turn <= round and not (turn == 1 and round > 1) then
+        return false
+    end
+    if turn == 1 then
+        -- a new game: forget formations' choices and the ships that fled
+        AIModule.state = AiController.newState()
+    end
+    AIModule.Controller():newRound(turn)
+    if #AIModule.Controller():shipsInPlay() > 0 then
+        aiSay(string.format('AI round %d begins.', turn))
+    end
+    return true
+end
+
+function AITurnMarkerRound(args)
+    local turn = tonumber(args and args.turn)
+    if turn == nil or turn < 1 then
+        return
+    end
+    if AIModule.sequence.running or AIModule.current_move.in_progress then
+        -- let the activation under way finish first
+        Wait.condition(function() AIModule.ApplyTurn(turn) end, function()
+            return not AIModule.sequence.running and not AIModule.current_move.in_progress
+        end, 60, function() AIModule.ApplyTurn(turn) end)
+        return
+    end
+    AIModule.ApplyTurn(turn)
+end
+
+-- Mission setup: a ship's AI settings (see AiBehaviour.lua), and make it an AI ship
+function SetHotacAI(args)
+    local ship = args.ship
+    if ship == nil then
+        return
+    end
+    ship.setTable('HotacAI', args.config or {})
+    AIModule.EnableAI(ship, 'AI')
+end
+
+-- Condition 3 of Breaking Formation (p23): it suffered damage from a Rebel ship
+function AIBreakFormation(args)
+    local ship = args.ship
+    local formation = ship and (ship.getTable('HotacAI') or {}).formation
+    if not formation then
+        aiSay(tostring(ship and ship.getName()) .. ' is not in a formation.')
+        return
+    end
+    AIModule.ClearCache()
+    AIModule.Controller():breakWholeFormation(formation, ship.getName() .. ' was damaged by a Rebel')
+end
+
+function AIShowStatus(args)
+    local ship = args.ship
+    local info = { config = ship.getTable('HotacAI') or {}, strikeTargets = ship.getTable('StrikeTargets') }
+    local activated = AIModule.state.activated[ship.getGUID()] and 'has activated' or 'has not activated'
+    aiSay(string.format('%s: %s; %s this round (round %d).', ship.getName(),
+        AiBehaviour.describe(info.config, info.strikeTargets), activated, AIModule.state.round or 1))
+end
+
+-- "ai attack", "ai flee north", "ai escort Shuttle" ... typed in a ship's description
+AIModule.ConfigCommand = function(ship, cmd)
+    local config, err = AiBehaviour.applyCommand(ship.getTable('HotacAI') or {}, cmd)
+    if config == nil then
+        aiSay(ship.getName() .. ': ' .. err)
+        return
+    end
+    if config.behaviour ~= nil and config.behaviour ~= 'strike' then
+        -- an old-style "strike name1,name2" list would otherwise still count
+        ship.setTable('StrikeTargets', nil)
+    end
+    ship.setTable('HotacAI', config)
+    AIModule.EnableAI(ship, 'AI')
+    AIShowStatus({ ship = ship })
+end
+
+AIModule.GetSaveData = function()
+    return AIModule.state
+end
+
+AIModule.RestoreSaveData = function(saved)
+    if type(saved) ~= 'table' then
+        return
+    end
+    local state = AiController.newState()
+    for k, v in pairs(saved) do
+        state[k] = v
+    end
+    AIModule.state = state
+end
+
+SaveManager.Register('AIModule', AIModule.GetSaveData, AIModule.RestoreSaveData)
+
+AIModule.onLoad = function()
+    addContextMenuItem('AI: activate next Initiative', function() AIActivateNextInitiative() end, false)
+    addContextMenuItem('AI: activate all', function() AIActivateAll() end, false)
+    addContextMenuItem('AI: new round', function() AINewRound() end, false)
+end
+EventSub.Register('onLoad', AIModule.onLoad)
 
 --[[ AIModule.GetMoveDifficulty
 This function takes a ship and a move code and returns the difficulty of the
@@ -1626,8 +1956,10 @@ AIModule.AttemptAction = function(ship, target, action_definition)
                 -- the post-maneuver position, not the post-action position.
                 local skip_action = false
                 if action == 'targetLock' then
-                    skip_action = AIModule.HasTargetLockOnShip(ship, target)
+                    skip_action = target == nil or AIModule.HasTargetLockOnShip(ship, target)
                         or AIModule.SkipTargetLock(ship, target)
+                elseif (action == 'jam' or action == 'tractor') and target == nil then
+                    skip_action = true
                 end
 
                 if skip_action == false then
@@ -1720,7 +2052,12 @@ AIModule.ProcessActionStack = function(ship)
     if AIModule.current_move.in_progress == false then
         return
     end
+    -- a late callback from an earlier ship's move (after its activation timed out)
+    if AIModule.current_move.ship ~= nil and ship ~= AIModule.current_move.ship then
+        return
+    end
 
+    local moving = false
     while #AIModule.current_move.action_stack > 0 do
         local action = table.remove(AIModule.current_move.action_stack)
 
@@ -1792,11 +2129,13 @@ AIModule.ProcessActionStack = function(ship)
             DialModule.PerformAction(ship, 'Disarm', ship.getVar('owningPlayer'))
             table.insert(AIModule.current_move.actions, 'disarm')
         elseif MoveModule.PerformMove(action, ship, false, AIModule.ProcessActionStack) then
+            -- a barrel roll or boost under way: it calls back here when the ship is at rest
+            moving = true
             break
         end
     end
 
-    AIModule.current_move.in_progress = #AIModule.current_move.action_stack > 0
+    AIModule.current_move.in_progress = moving or #AIModule.current_move.action_stack > 0
 end
 
 AIModule.PrintActionDescription = function(description, ship, target, probe)
@@ -1808,7 +2147,7 @@ AIModule.PrintActionDescription = function(description, ship, target, probe)
             if string_id == 'ship' then
                 table.insert(text_parameters, ship.getName())
             elseif string_id == 'target' then
-                table.insert(text_parameters, target.getName())
+                table.insert(text_parameters, target and target.getName() or 'its target')
             else
                 -- If it's not 'ship' or 'target', then it's an action target
                 -- that is stored in the chain of the selected action probes.
@@ -1837,6 +2176,9 @@ end
 These functions deal the creating action probes, expanding them, sorting them,
 and checking conditions on them.
 ]]
+-- Conditions about the AI ship's target: false when it has none
+AIModule.TARGET_CONDITIONS = { inTargetsArc = true, targetMoved = true, targetLocked = true, targetWithinRange = true }
+
 AIModule.CheckProbeConditions = function(ship, target, probe, conditions)
     -- No conditions, then we can't fail.
     if conditions == nil then
@@ -1855,7 +2197,13 @@ AIModule.CheckProbeConditions = function(ship, target, probe, conditions)
             required_result = parameters.requiredResult
             arguments = parameters.arguments
         end
-        local actual_result = AIModule.condition_functions[condition](ship, target, probe, arguments)
+        local actual_result
+        if target == nil and AIModule.TARGET_CONDITIONS[condition] then
+            -- an AI ship with no target (fleeing, heading for a point, nothing in range)
+            actual_result = false
+        else
+            actual_result = AIModule.condition_functions[condition](ship, target, probe, arguments)
+        end
         if actual_result ~= required_result then
             probe_result = false
             break
@@ -3397,6 +3745,7 @@ MoveModule.MoveProbe.TryFullMove = function(info, ship, fullFun)
         startingObstacleCollisions)
     if #endingObstacleCollisions ~= 0 then
         out.collObs = endingObstacleCollisions[1]
+        out.collObsList = endingObstacleCollisions
     end
 
     return out
