@@ -1179,6 +1179,27 @@ function MissionSetup.state() return state end
 local PANEL = "hotacMissionPanel"
 local SQUAD_BUTTONS = 12
 
+-- Row heights. Every row is fixed (flexibleHeight 0): a HorizontalLayout that force-expands its
+-- children's height asks for a share of any spare height in the panel, which made the rows with
+-- dropdowns and buttons tall. The panel is sized to its rows instead, so there is no spare height.
+local PAD, GAP = 10, 6
+local ROW = { title = 34, choice = 34, counts = 30, info = 70, buttons = 34, next = 34, squad = 28 }
+
+--- The panel's height for so many "Bring in a squad" buttons showing
+local function panelHeight(squads)
+    local rows = { ROW.title, ROW.choice, ROW.counts, ROW.info, ROW.buttons, ROW.next }
+    local h = 2 * PAD + GAP * (#rows - 1)
+    for _, r in ipairs(rows) do h = h + r end
+    return h + squads * (GAP + ROW.squad)
+end
+
+--- Layout attributes for a row of the given height that doesn't grow
+local function fixed(height, extra)
+    local a = { minHeight = tostring(height), preferredHeight = tostring(height), flexibleHeight = "0" }
+    for k, v in pairs(extra or {}) do a[k] = v end
+    return a
+end
+
 local function missionLabel(m)
     return string.format("%s (%s)", m.name, m.arc or ("p" .. m.page))
 end
@@ -1198,7 +1219,7 @@ local function countOptions()
 end
 
 local function button(id, text, onClick, extra)
-    local a = { id = id, onClick = onClick, text = text, minHeight = "34", fontSize = "15" }
+    local a = fixed(ROW.buttons, { id = id, onClick = onClick, text = text, fontSize = "15" })
     for k, v in pairs(extra or {}) do a[k] = v end
     return { tag = "Button", attributes = a, value = text }
 end
@@ -1219,29 +1240,29 @@ local function panelXml(active)
     local function countChoice(n) return (n or 0) > 0 and tostring(n) or "Auto" end
     local squads = {}
     for i = 1, SQUAD_BUTTONS do
-        squads[#squads + 1] = button("hotacMissionSquad" .. i, "Bring in a squad", "HotacMission_Squad", { active = "false", fontSize = "13", minHeight = "28" })
+        squads[#squads + 1] = button("hotacMissionSquad" .. i, "Bring in a squad", "HotacMission_Squad", fixed(ROW.squad, { active = "false", fontSize = "13" }))
     end
     local children = {
-        { tag = "HorizontalLayout", attributes = { minHeight = "34", childForceExpandWidth = "false" }, children = {
+        { tag = "HorizontalLayout", attributes = fixed(ROW.title, { childForceExpandWidth = "false" }), children = {
             text("hotacMissionTitle", "HOTAC Mission", { fontSize = "20", fontStyle = "Bold", color = "#FFD060", flexibleWidth = "1" }),
-            button("hotacMissionClose", "X", "HotacMission_Toggle", { minWidth = "34", preferredWidth = "34" }),
+            button("hotacMissionClose", "X", "HotacMission_Toggle", fixed(ROW.title, { minWidth = "34", preferredWidth = "34", flexibleWidth = "0" })),
         } },
-        { tag = "Dropdown", attributes = { id = "hotacMissionChoice", onValueChanged = "HotacMission_Choose", minHeight = "34", fontSize = "15" },
+        { tag = "Dropdown", attributes = fixed(ROW.choice, { id = "hotacMissionChoice", onValueChanged = "HotacMission_Choose", fontSize = "15" }),
             children = options(labels, selected) },
-        { tag = "HorizontalLayout", attributes = { minHeight = "32", spacing = "6" }, children = {
-            text("hotacMissionPlayersLabel", "Players"),
-            { tag = "Dropdown", attributes = { id = "hotacMissionPlayers", onValueChanged = "HotacMission_Players", fontSize = "14" },
+        { tag = "HorizontalLayout", attributes = fixed(ROW.counts, { spacing = "6", childForceExpandWidth = "false" }), children = {
+            text("hotacMissionPlayersLabel", "Players", { preferredWidth = "60", flexibleWidth = "0" }),
+            { tag = "Dropdown", attributes = { id = "hotacMissionPlayers", onValueChanged = "HotacMission_Players", fontSize = "14", flexibleWidth = "1" },
                 children = options(countOptions(), countChoice(state.choice.players)) },
-            text("hotacMissionInitLabel", "Rebel Init"),
-            { tag = "Dropdown", attributes = { id = "hotacMissionInit", onValueChanged = "HotacMission_Init", fontSize = "14" },
+            text("hotacMissionInitLabel", "Rebel Init", { preferredWidth = "80", flexibleWidth = "0" }),
+            { tag = "Dropdown", attributes = { id = "hotacMissionInit", onValueChanged = "HotacMission_Init", fontSize = "14", flexibleWidth = "1" },
                 children = options(countOptions(), countChoice(state.choice.init)) },
         } },
-        text("hotacMissionInfo", "", { minHeight = "54", fontSize = "13" }),
-        { tag = "HorizontalLayout", attributes = { minHeight = "38", spacing = "6" }, children = {
+        text("hotacMissionInfo", "", fixed(ROW.info, { fontSize = "13", alignment = "UpperLeft" })),
+        { tag = "HorizontalLayout", attributes = fixed(ROW.buttons, { spacing = "6" }), children = {
             button("hotacMissionSetUp", "Set up mission", "HotacMission_SetUp"),
             button("hotacMissionClear", "Clear mission", "HotacMission_Clear"),
         } },
-        button("hotacMissionNext", "Reinforcements", "HotacMission_Next", { minHeight = "38" }),
+        button("hotacMissionNext", "Reinforcements", "HotacMission_Next", fixed(ROW.next)),
     }
     for _, b in ipairs(squads) do children[#children + 1] = b end
     return {
@@ -1249,13 +1270,16 @@ local function panelXml(active)
         attributes = {
             id = PANEL,
             active = active and "true" or "false",
-            width = "380", height = "640",
+            width = "380", height = tostring(panelHeight(0)),
             rectAlignment = "MiddleRight", offsetXY = "-20 0",
             color = "rgba(0.08,0.1,0.13,0.94)",
             allowDragging = "true", returnToOriginalPositionWhenReleased = "false",
         },
         children = {
-            { tag = "VerticalLayout", attributes = { padding = "10 10 10 10", spacing = "6", childForceExpandHeight = "false" }, children = children },
+            { tag = "VerticalLayout", attributes = {
+                padding = string.format("%d %d %d %d", PAD, PAD, PAD, PAD), spacing = tostring(GAP),
+                childForceExpandHeight = "false", childAlignment = "UpperCenter",
+            }, children = children },
         },
     }
 end
@@ -1314,16 +1338,21 @@ refreshUI = function()
         setButtonText("hotacMissionNext", state.plan and "No reinforcements left" or "Reinforcements")
         UI.setAttribute("hotacMissionNext", "interactable", "false")
     end
+    local shown = 0
     for i = 1, SQUAD_BUTTONS do
         local r = later[i]
         local id = "hotacMissionSquad" .. i
         if r then
             setButtonText(id, string.format("Bring in %s now (due %s)", r.name, MissionPlan.arrivalText(r.arrival)))
             UI.setAttribute(id, "active", "true")
+            shown = shown + 1
         else
             UI.setAttribute(id, "active", "false")
         end
     end
+    -- grow and shrink with the squad buttons, so the rows never stretch to fill spare height
+    local height = tostring(panelHeight(shown))
+    if UI.getAttribute(PANEL, "height") ~= height then UI.setAttribute(PANEL, "height", height) end
 end
 MissionSetup.refreshUI = function() refreshUI() end
 
