@@ -689,7 +689,32 @@ factions =
     separatistalliance = true
 }
 
+-- The HotAC builder's extras for a pilot of its export, kept in the pilot's XWS "vendor" object
+-- (which other XWS readers ignore): { name = the pilot's callsign, initiative = their HotAC
+-- Initiative }, either nil if missing or not usable.
+function hotacVendorData(pilot)
+    local vendor = type(pilot) == 'table' and type(pilot.vendor) == 'table' and pilot.vendor.hotac or nil
+    if type(vendor) ~= 'table' then
+        return {}
+    end
+    local out = {}
+    if type(vendor.name) == 'string' then
+        -- (cut first: the builder allows 40 characters, and a pattern on a long string is slow in TTS)
+        local name = string.sub(vendor.name, 1, 60):match('^%s*(.-)%s*$')
+        if name ~= '' then
+            out.name = name
+        end
+    end
+    local initiative = tonumber(vendor.initiative)
+    -- (the ship bases have Initiative icons 0 to 7)
+    if initiative ~= nil and initiative == math.floor(initiative) and initiative >= 0 and initiative <= 7 then
+        out.initiative = math.floor(initiative)
+    end
+    return out
+end
+
 --Takes the XWS JSON and the xws <-> FFG ID map and constructs a parts list to pass to idSpawner
+--A pilot's vendor.hotac (the HotAC builder's export) names its ship and sets its Initiative.
 --options.cardOnlyAfterFirst: spawn only the pilot cards of the pilots after the first (HotAC Import)
 function xwsSpawn(list, playerColor, options)
     options = options or {}
@@ -698,6 +723,8 @@ function xwsSpawn(list, playerColor, options)
         parts.Pilots = {}
         parts.Upgrades = {}
         parts.CardOnly = {}
+        parts.Names = {}
+        parts.Initiatives = {}
         parts.spawnCard = self
         parts.Faction = list.faction
         if not validateFaction(parts.Faction) then
@@ -717,6 +744,9 @@ function xwsSpawn(list, playerColor, options)
             if options.cardOnlyAfterFirst and k > 1 then
                 parts.CardOnly[k] = true
             end
+            local hotac = hotacVendorData(pilot)
+            parts.Names[k] = hotac.name
+            parts.Initiatives[k] = hotac.initiative
 
             if pilot.upgrades then
                 local upgradeCount = 1
@@ -753,6 +783,14 @@ function xwsSpawn(list, playerColor, options)
         end
         if #cardOnlyNames > 0 then
             printToAll("Pilot cards only, for their abilities: " .. table.concat(cardOnlyNames, ", ") .. ".", { 0.6, 0.8, 1 })
+        end
+        for k, pilot_xws_id in pairs(parts.Pilots) do
+            local initiative = parts.Initiatives[k]
+            local card = masterPilotDB[pilot_xws_id]
+            if initiative ~= nil and initiative ~= card.initiative then
+                printToAll((parts.Names[k] or card.name) .. " is Initiative " .. tostring(initiative) ..
+                    " (the " .. card.name .. " card shows " .. tostring(card.initiative) .. ").", { 0.6, 0.8, 1 })
+            end
         end
 
         local player  = Player[playerColor]
@@ -1105,6 +1143,8 @@ end
    idTable.Upgrades = {[1] = {[1]=upId1, [2]=upId2},
                        [2]={[1]=upId3, [2]=upId3}}
    idTable.Faction = masterPilotDB[id1].faction
+   idTable.Names = {[1]=name1}            (optional: a ship's own name instead of its pilot's)
+   idTable.Initiatives = {[1]=init1}      (optional: a ship's own Initiative instead of its pilot's)
 ]]
 
 dialSkin = {
@@ -1179,7 +1219,7 @@ function idSpawner(idTable)
     pilotIndicators = calculateShipIndicators(idTable)
     for k, pilot_xws_id in pairs(idTable.Pilots) do
         --print(tostring(k) .. " " .. pilot_xws_id  )
-        local pilotName = masterPilotDB[pilot_xws_id].name
+        local pilotName = (idTable.Names and idTable.Names[k]) or masterPilotDB[pilot_xws_id].name
         spawnedPilotList[pilotName] = spawnedPilotList[pilotName] or 0
         spawnedPilotList[pilotName] = spawnedPilotList[pilotName] + 1
         if spawnedPilotList[pilotName] > 1 then
@@ -1228,6 +1268,9 @@ function idSpawner(idTable)
         fList.Pilots[k].Data.limited = masterPilotDB[pilot_xws_id].limited
         fList.Pilots[k].Data.shipId = Ship
         fList.Pilots[k].Data.initiative = masterPilotDB[pilot_xws_id].initiative
+        if idTable.Initiatives and idTable.Initiatives[k] ~= nil then
+            fList.Pilots[k].Data.initiative = idTable.Initiatives[k]
+        end
         fList.Pilots[k].Data.moveSet = masterPilotDB[pilot_xws_id].move_set or masterShipDB[Ship].move_set
         fList.Pilots[k].Data.Config = masterShipDB[Ship].config
         fList.Pilots[k].Data.customization_parts = masterShipDB[Ship].customization_parts
