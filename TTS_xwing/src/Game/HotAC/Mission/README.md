@@ -36,6 +36,9 @@ chat and carry out what it means:
 | Secure the Holonet Receiver | a Satellite Relay or Sensor Array: **Channel disabled** / **Channel destroyed**; on the spy's channel, **Slicer Techs scan** (the Slicer Techs at range 1) | a 12 for a disabled channel marks the spy's (the Inspection squad is due next round); the Slicer Techs draw until the 12 secures it |
 | Defector | a Prototype TIE Defender: **Scan** / **Destroyed unscanned** | 1 is the Defector: she stops being an AI ship (unlocked, the clicking player's), and the other Prototypes strike at her |
 
+A holonet channel that has been drawn for is greyed out if it isn't the spy's, and the spy's is
+tinted and highlighted gold (green once secured); a destroyed one goes dark.
+
 The scanner is the clicking player's ship if it's at range 1, else the nearest Rebel ship that is.
 "Next round" is the AI's round (the Turn Marker's). The bags come from the engine (`bags` in
 `MissionData.lua`); the state is saved with the plan, and the items are given again when a save loads.

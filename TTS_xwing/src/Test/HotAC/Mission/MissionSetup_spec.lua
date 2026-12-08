@@ -521,9 +521,9 @@ function TestMissionSetup:test_scanning_the_tracking_tokens()
     local plan = env.MissionSetup.state().plan
     local token = missionObjects("Tracking token 1")[1]
     lu.assertEquals("Tracking token 1", token.memo)
-    lu.assertNotNil(menuItem(token, "Scan: draw a number"))
+    lu.assertNotNil(menuItem(token, "Scan"))
     -- no Rebel ship at range 1: nothing happens
-    menuItem(token, "Scan: draw a number").fn("Red")
+    menuItem(token, "Scan").fn("Red")
     TTS.settle()
     lu.assertEquals(1, #TTS.messagesMatching("^HOTAC: No Rebel ship is at range 1 of Tracking token 1%.$"))
     lu.assertFalse(token.isDestroyed())
@@ -533,7 +533,7 @@ function TestMissionSetup:test_scanning_the_tracking_tokens()
     for i = 1, 6 do
         local t = missionObjects("Tracking token " .. i)[1]
         beside(rebel, t)
-        menuItem(t, "Scan: draw a number").fn("Red")
+        menuItem(t, "Scan").fn("Red")
         TTS.settle()
         lu.assertTrue(t.isDestroyed(), "Tracking token " .. i .. " taken away")
     end
@@ -563,7 +563,7 @@ function TestMissionSetup:test_the_rd_station_and_docking_ports()
         if t then
             tokens = tokens + 1
             beside(rebel, t)
-            menuItem(t, "Scan: draw a number").fn("Blue")
+            menuItem(t, "Scan").fn("Blue")
             TTS.settle()
             lu.assertTrue(t.isDestroyed())
         end
@@ -598,21 +598,27 @@ function TestMissionSetup:test_finding_and_securing_the_spys_channel()
     local spy = nil
     for _, name in ipairs(plan.draws.channelNames) do
         local channel = missionObjects(name)[1]
-        lu.assertNotNil(menuItem(channel, "Channel destroyed: draw a number"), name)
-        menuItem(channel, "Channel disabled: draw a number").fn("Red")
+        lu.assertNotNil(menuItem(channel, "Channel destroyed"), name)
+        menuItem(channel, "Channel disabled").fn("Red")
         TTS.settle()
-        lu.assertNil(menuItem(channel, "Channel disabled: draw a number"))
+        lu.assertNil(menuItem(channel, "Channel disabled"))
         if plan.draws.identified then
             spy = channel
             break
         end
         lu.assertStrContains(channel.getName(), name .. " (channel ")
+        -- greyed out: not the spy's
+        lu.assertEquals(env.MissionSetup.LOOKS.cleared.tint, channel.getColorTint())
+        lu.assertNil(rawget(channel, "__state").highlight)
     end
     lu.assertNotNil(spy)
     lu.assertStrContains(spy.getName(), "(spy's channel)")
+    -- highlighted: the spy's
+    lu.assertEquals(env.MissionSetup.LOOKS.found.tint, spy.getColorTint())
+    lu.assertEquals(env.MissionSetup.LOOKS.found.highlight, rawget(spy, "__state").highlight)
     lu.assertEquals(7, MissionPlan.squad(plan, "Inspection").arrival)
     -- the Slicer Techs must be at range 1 to scan it
-    local item = menuItem(spy, "Slicer Techs scan: draw a number")
+    local item = menuItem(spy, "Slicer Techs scan")
     lu.assertNotNil(item)
     item.fn("Red")
     TTS.settle()
@@ -620,12 +626,18 @@ function TestMissionSetup:test_finding_and_securing_the_spys_channel()
     beside(shipsNamed("Slicer Techs")[1], spy)
     for _ = 1, 30 do
         if plan.draws.secured then break end
-        menuItem(spy, "Slicer Techs scan: draw a number").fn("Red")
+        menuItem(spy, "Slicer Techs scan").fn("Red")
         TTS.settle()
     end
     lu.assertTrue(plan.draws.secured)
     lu.assertEquals(1, #TTS.messagesMatching("the channel is secure!"))
-    lu.assertNil(menuItem(spy, "Slicer Techs scan: draw a number"))
+    lu.assertEquals(env.MissionSetup.LOOKS.secured.highlight, rawget(spy, "__state").highlight)
+    -- highlights aren't saved: a load gives them again
+    spy.highlightOff()
+    env.MissionSetup.restore(TTS.JSON.decode(TTS.JSON.encode(env.MissionSetup.save())))
+    TTS.settle()
+    lu.assertEquals(env.MissionSetup.LOOKS.secured.highlight, rawget(spy, "__state").highlight)
+    lu.assertNil(menuItem(spy, "Slicer Techs scan"))
     echo()
 end
 
@@ -640,7 +652,7 @@ function TestMissionSetup:test_the_defector_joins_the_rebels()
     for _, name in ipairs(plan.draws.prototypes) do
         local ship = shipsNamed(name)[1]
         local items = env.HotacMission_ShipMenu({ ship = ship })
-        lu.assertEquals("Scan: draw a number", items[1].label)
+        lu.assertEquals("Scan", items[1].label)
         beside(rebel, ship)
         env.HotacMission_ShipAction({ ship = ship, action = items[1].id, color = "Red" })
         TTS.settle()
@@ -684,14 +696,14 @@ function TestMissionSetup:test_a_ships_own_menu_has_the_missions_items()
     ship.setTable("Data", { Size = "small" })
     script.initContextMenu()
     lu.assertNotNil(menuItem(ship, "AI status"))
-    lu.assertNotNil(menuItem(ship, "Scan: draw a number"))
-    lu.assertNotNil(menuItem(ship, "Destroyed unscanned: draw a number"))
+    lu.assertNotNil(menuItem(ship, "Scan"))
+    lu.assertNotNil(menuItem(ship, "Destroyed unscanned"))
     -- it draws through Global
-    menuItem(ship, "Destroyed unscanned: draw a number").fn("Red")
+    menuItem(ship, "Destroyed unscanned").fn("Red")
     TTS.settle()
     lu.assertEquals(1, #TTS.messagesMatching("^Prototype 1 was number %d"))
     script.initContextMenu()
-    lu.assertNil(menuItem(ship, "Scan: draw a number"))
+    lu.assertNil(menuItem(ship, "Scan"))
 end
 
 function TestMissionSetup:test_the_draws_are_saved_with_the_game()
@@ -701,7 +713,7 @@ function TestMissionSetup:test_the_draws_are_saved_with_the_game()
     local rebel = shipsNamed("Rebel 1")[1]
     local t1 = missionObjects("Tracking token 1")[1]
     beside(rebel, t1)
-    menuItem(t1, "Scan: draw a number").fn("Red")
+    menuItem(t1, "Scan").fn("Red")
     TTS.settle()
     local saved = TTS.JSON.decode(TTS.JSON.encode(env.MissionSetup.save()))
     local left = #env.MissionSetup.state().plan.draws.bags.signals
@@ -714,9 +726,9 @@ function TestMissionSetup:test_the_draws_are_saved_with_the_game()
     env2.MissionSetup.restore(saved)
     TTS.settle()
     lu.assertEquals(left, #env2.MissionSetup.state().plan.draws.bags.signals)
-    lu.assertNotNil(menuItem(t2, "Scan: draw a number"))
+    lu.assertNotNil(menuItem(t2, "Scan"))
     beside(rebel, t2)
-    menuItem(t2, "Scan: draw a number").fn("Red")
+    menuItem(t2, "Scan").fn("Red")
     TTS.settle()
     lu.assertEquals(left - 1, #env2.MissionSetup.state().plan.draws.bags.signals)
     lu.assertTrue(t2.isDestroyed())

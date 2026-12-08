@@ -1376,11 +1376,21 @@ local function addMenuItem(obj, action)
     obj.addContextMenuItem(action.label, function(color) MissionSetup.act(obj, action.id, color) end, false)
 end
 
---- Gives the mission's pieces their right-click items for its draws, as things stand: tokens and
---- emplacements here; ships rebuild their own menus, which ask HotacMission_ShipMenu.
+--- How a piece the draws have marked looks: a tint (greyed out if it isn't what was sought), and a
+--- highlight on the one that is (highlights aren't saved: they're given again with the menus).
+MissionSetup.LOOKS = {
+    cleared = { tint = { 0.35, 0.35, 0.35 } },
+    destroyed = { tint = { 0.12, 0.12, 0.12 } },
+    found = { tint = { 1, 0.85, 0.3 }, highlight = { 1, 0.85, 0 } },
+    secured = { tint = { 0.55, 1, 0.55 }, highlight = { 0.2, 1, 0.2 } },
+}
+
+--- Gives the mission's pieces their right-click items for its draws, and their looks, as things stand:
+--- tokens and emplacements here; ships rebuild their own menus, which ask HotacMission_ShipMenu.
 function MissionSetup.attachMenus()
     if state.plan == nil then return end
     local ships = MissionDraws.ships(state.plan)
+    local looks = MissionDraws.looks(state.plan)
     for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do
         if obj.hasTag("Ship") then
             if contains(ships, obj.getName()) and obj.getVar("initContextMenu") then obj.call("initContextMenu") end
@@ -1392,6 +1402,11 @@ function MissionSetup.attachMenus()
                 obj.clearContextMenu()
                 for _, a in ipairs(actions) do addMenuItem(obj, a) end
                 state.menus[guid] = #actions > 0 or nil
+            end
+            local look = key and MissionSetup.LOOKS[looks[key] or ""] or nil
+            if look then
+                obj.setColorTint(look.tint)
+                if look.highlight then obj.highlightOn(look.highlight) else obj.highlightOff() end
             end
         end
     end

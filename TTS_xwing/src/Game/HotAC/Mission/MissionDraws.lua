@@ -117,7 +117,7 @@ RULES["escape-pod"] = {
     actions = function(plan, key, kind)
         local d = plan.draws
         if kind ~= "token" or not startsWith(key, "Tracking token") or d.done[key] then return {} end
-        return { { id = "scan", label = "Scan: draw a number", scanner = "rebel" } }
+        return { { id = "scan", label = "Scan", scanner = "rebel" } }
     end,
     perform = function(plan, data, key, action, ctx, res)
         local d = plan.draws
@@ -218,11 +218,11 @@ RULES["holonet"] = {
         local c = channelState(d, key)
         if c.destroyed then return {} end
         local out = {}
-        if c.disabled == nil then out[#out + 1] = { id = "disable", label = "Channel disabled: draw a number" } end
+        if c.disabled == nil then out[#out + 1] = { id = "disable", label = "Channel disabled" } end
         if d.identified == key and not d.secured then
-            out[#out + 1] = { id = "secure", label = "Slicer Techs scan: draw a number", scanner = "Slicer Techs" }
+            out[#out + 1] = { id = "secure", label = "Slicer Techs scan", scanner = "Slicer Techs" }
         end
-        out[#out + 1] = { id = "destroy", label = "Channel destroyed: draw a number" }
+        out[#out + 1] = { id = "destroy", label = "Channel destroyed" }
         return out
     end,
     perform = function(plan, data, key, action, ctx, res)
@@ -270,6 +270,22 @@ RULES["holonet"] = {
             end
         end
     end,
+    -- how each channel looks once drawn for: greyed out if it isn't the spy's, highlighted if it is
+    looks = function(plan)
+        local d = plan.draws
+        local out = {}
+        for _, name in ipairs(d.channelNames) do
+            local c = d.channels[name] or {}
+            if c.destroyed then
+                out[name] = "destroyed"
+            elseif d.identified == name then
+                out[name] = d.secured and "secured" or "found"
+            elseif c.disabled ~= nil then
+                out[name] = "cleared"
+            end
+        end
+        return out
+    end,
     status = function(plan)
         local d = plan.draws
         local off = 0
@@ -299,8 +315,8 @@ RULES["defector"] = {
         local d = plan.draws
         if kind ~= "ship" or not has(d.prototypes, key) or d.numbers[key] ~= nil or d.defector or d.dead then return {} end
         return {
-            { id = "scan", label = "Scan: draw a number", scanner = "rebel" },
-            { id = "destroyed", label = "Destroyed unscanned: draw a number" },
+            { id = "scan", label = "Scan", scanner = "rebel" },
+            { id = "destroyed", label = "Destroyed unscanned" },
         }
     end,
     perform = function(plan, data, key, action, ctx, res)
@@ -385,6 +401,13 @@ end
 function MissionDraws.status(plan)
     local rule = ruleOf(plan)
     return rule and rule.status(plan) or nil
+end
+
+--- How the pieces the draws have marked should look, by name: "cleared" (not what was sought),
+--- "found", "secured" or "destroyed". Empty for a mission whose pieces don't change.
+function MissionDraws.looks(plan)
+    local rule = ruleOf(plan)
+    return rule and rule.looks and rule.looks(plan) or {}
 end
 
 --- The ships the mission's draws act on (the Defector's Prototypes), by name.

@@ -466,8 +466,8 @@ function O.getLock(o) return o.locked end
 function O.setLock(o, l) o.locked = l; return true end
 function O.lock(o) o.locked = true; return true end
 function O.unlock(o) o.locked = false; return true end
-function O.highlightOn() return true end
-function O.highlightOff() return true end
+function O.highlightOn(o, c) o.highlight = c; return true end
+function O.highlightOff(o) o.highlight = nil; return true end
 function O.setColorTint(o, c) o.tint = c; return true end
 function O.getColorTint(o) return o.tint or Color(1, 1, 1) end
 function O.addTag(o, t) o.tags[t] = true; return true end

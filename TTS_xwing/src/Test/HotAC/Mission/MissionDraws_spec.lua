@@ -194,6 +194,11 @@ function TestMissionDraws:test_secure_the_holonet()
     lu.assertEquals({ "secure", "destroy" }, ids(MissionDraws.actions(plan, spy, "emplacement")))
     lu.assertEquals("Slicer Techs", MissionDraws.actions(plan, spy, "emplacement")[1].scanner)
     lu.assertStrContains(MissionDraws.status(plan), "Spy's channel found.")
+    local looks = MissionDraws.looks(plan)
+    lu.assertEquals("found", looks[spy])
+    for _, name in ipairs(channels) do
+        if name ~= spy then lu.assertEquals((plan.draws.channels[name] or {}).disabled ~= nil and "cleared" or nil, looks[name], name) end
+    end
     -- the Slicer Techs draw until the 12 comes up; what isn't 12 goes back
     local before = #plan.draws.bags.holonet
     for _ = 1, 50 do
@@ -226,6 +231,8 @@ function TestMissionDraws:test_destroying_the_spys_channel_fails_the_mission()
     lu.assertStrContains(texts(res), "the mission fails")
     lu.assertStrContains(texts(res), "All players lose 1 XP.")
     lu.assertEquals({}, MissionDraws.actions(plan, "Satellite Relay 1", "emplacement"))
+    lu.assertEquals("destroyed", MissionDraws.looks(plan)["Satellite Relay 1"])
+    lu.assertEquals({}, MissionDraws.looks(newPlan("needle-haystack", 2)))
 end
 
 function TestMissionDraws:test_defector()
