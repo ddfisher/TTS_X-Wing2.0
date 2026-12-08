@@ -336,6 +336,34 @@ function TestMissionSetup:test_the_panel()
     lu.assertStrContains(UI.getAttribute("hotacMissionSquad1", "text"), "Bring in ")
 end
 
+function TestMissionSetup:test_the_panel_rows_dont_stretch()
+    local env = table_({ 5, 5 })
+    env.HotacMission_Toggle()
+    TTS.settle()
+    local xml = UI.getXmlTable()
+    local panel = xml[#xml]
+    local layout = panel.children[1]
+    lu.assertEquals("VerticalLayout", layout.tag)
+    -- every row of the panel is a fixed height: a row that may grow takes a share of any spare height
+    local sum = 0
+    for _, row in ipairs(layout.children) do
+        local a = row.attributes
+        lu.assertEquals("0", a.flexibleHeight, a.id or row.tag)
+        lu.assertEquals(a.minHeight, a.preferredHeight, a.id or row.tag)
+        if a.active ~= "false" then sum = sum + tonumber(a.preferredHeight) + 6 end
+    end
+    -- and the panel is as tall as its rows, with no spare height
+    lu.assertEquals(tostring(sum - 6 + 20), UI.getAttribute("hotacMissionPanel", "height"))
+    env.HotacMission_SetUp()
+    TTS.settle()
+    local squads = 0
+    for i = 1, 12 do
+        if UI.getAttribute("hotacMissionSquad" .. i, "active") == "true" then squads = squads + 1 end
+    end
+    lu.assertTrue(squads > 0)
+    lu.assertEquals(tostring(sum - 6 + 20 + squads * (28 + 6)), UI.getAttribute("hotacMissionPanel", "height"))
+end
+
 function TestMissionSetup:test_chat_lines_are_wrapped()
     local env = table_({ 3 })
     local lines = env.MissionSetup.wrap("  one two three four five six seven\nabcdefghijklmnop", 12)
