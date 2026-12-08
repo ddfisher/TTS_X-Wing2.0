@@ -225,4 +225,29 @@ function TestHotacImport:test_a_plain_list_spawns_a_ship_and_dial_per_pilot()
     lu.assertEquals(3, countNamed("Unassigned Dial"))
 end
 
+function TestHotacImport:test_ships_with_no_card_or_dial()
+    -- HOTAC AI ships (mission setup): a ship each, with no pilot card or dial
+    local pad = loadDataPad()
+    TTS.clickButton(pad, "^Spawn List$")
+    TTS.clickButton(pad, "^Legacy Points$")
+    TTS.clickButton(pad, "^XWS Spawner$")
+    TTS.typeInput(pad, 0, XWING_WITH_ABILITIES .. "\n", "Red", true)
+    local squad = spawnedSquads()[1]
+    squad.spawnCard = pad
+    for _, p in ipairs(squad.Pilots) do
+        p.noCard = true
+        p.noDial = true
+    end
+    local done
+    squad.onComplete = function(guids, err) done = { guids = guids, err = err } end
+    TTS.settle()
+    loadSpawner().newSpawner(squad)
+    TTS.settle()
+    lu.assertEquals(3, countNamed("Composite base"))
+    lu.assertEquals(0, countNamed("Unassigned Dial"))
+    for _, p in ipairs(squad.Pilots) do lu.assertEquals(0, countNamed(p.name), p.name .. "'s card") end
+    lu.assertNotNil(done)
+    lu.assertNotNil(done.guids, tostring(done.err))
+end
+
 return { TestHotacImport = TestHotacImport }

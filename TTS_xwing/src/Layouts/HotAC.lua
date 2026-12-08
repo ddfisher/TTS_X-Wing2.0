@@ -188,7 +188,8 @@ do
             label = 'EPIC HOTAC LAYOUT'
         },
         {
-            position = { 47.5, 1, 0 },
+            -- the next one up from EPIC HOTAC LAYOUT, clear of what's laid out on the table
+            position = { 53.5, 1, 0 },
             rotation = { 0, 90, 0 },
             click_function = 'HotacMissionPanel',
             label = 'HOTAC MISSION'

@@ -107,7 +107,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
     local work = 0
     local function tick(n)
         work = work + n
-        if yield and work > 4000 then
+        if yield and work > 2000 then
             work = 0
             yield()
         end
@@ -131,6 +131,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
 
     --- A random place for piece i (or nil if it fell where it can't go).
     local function drop(i)
+        tick(2 * #hulls[i])
         local cx, cy, region
         if regions and #regions > 0 then
             -- shared out in turn, so each gets as many (Imperial Entanglements: "x6/area")
@@ -187,7 +188,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
     --- How far short of range 1 two outlines are (0 if they're far enough).
     local function shortOf(a, ab, b, bb)
         if boxGap(ab, bb) >= S then return 0 end
-        if not (a.r or b.r) then tick(#a.poly * #b.poly) end
+        tick(#a.poly * #b.poly)
         local d = between(a, b)
         if d >= S then return 0 end
         return S - d
@@ -287,7 +288,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
                 if p then
                     for _, f in ipairs(fixedList) do
                         if boxGap(boxes[i], f.box) < S then
-                            if not p.r then tick(#p.poly * #f.poly) end
+                            tick(#p.poly * #f.poly)
                             local d, ux, uy = between(f, p)
                             if d < S then
                                 dx[i] = dx[i] + ux * (S - d + 0.5)
@@ -298,7 +299,7 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
                     for j = i + 1, #items do
                         local o = pieces[j]
                         if o and boxGap(boxes[i], boxes[j]) < S then
-                            if not (p.r or o.r) then tick(#p.poly * #o.poly) end
+                            tick(#p.poly * #o.poly)
                             local d, ux, uy = between(p, o)
                             if d < S then
                                 local k = (S - d) / 2 + 0.5

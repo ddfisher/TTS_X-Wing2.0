@@ -1,6 +1,6 @@
 # HOTAC mission setup
 
-The **HOTAC MISSION** button (on the HotAC layout's controls, next to TOGGLE RULERS)
+The **HOTAC MISSION** button (on the HotAC layout's controls, above EPIC HOTAC LAYOUT)
 opens a panel to pick one of the Mission Pack's 17 missions and:
 
 - **Set up mission**: lays the mission's obstacles out at random, range 1 apart (and
@@ -18,8 +18,8 @@ opens a panel to pick one of the Mission Pack's 17 missions and:
 Players and Rebel Initiative are read from the Rebel ships on the table (the average
 Initiative, rounded down) unless chosen in the panel. The chat gets the briefing,
 objectives, special rules, each squad as it arrives (with its HOTAC pilot card's
-Initiative and abilities, which are also on each ship's pilot card) and the
-reinforcements still to come. The plan is saved with the game.
+Initiative and abilities) and the reinforcements still to come, in short lines. The
+panel says what a setup is doing while it runs. The plan is saved with the game.
 
 ## Where things come from
 
@@ -49,11 +49,14 @@ know about (`RANDOM_SETUPS`, `SCRIPTED_SQUADS` in the generator).
   from the mesh's pivot (`Test/HotAC/Mission/MissionPieces_spec.lua` checks it).
 - Ion clouds, emplacements, minefields and tracking tokens come from the HOTAC
   Obstacles bag (the one on the table, else the copy the mod carries). The clouds'
-  meshes aren't in this repository, so each cloud is measured where it is first put
-  down, by casting rays down across it, and laid out by what it really covers.
+  meshes aren't in this repository, so the clouds are put down together, given up to
+  10 seconds to load, and each measured by casting rays down across it, then laid out
+  by what it really covers.
 - Imperial ships are spawned as generic X-Wing pilots of their type (`Pieces.IMPERIAL_PILOTS`),
   with the Initiative, extra shields and hull their HOTAC pilot card gives them, through
-  the Data Pad's spawn list (`buildSpawnList`) and the Spawner. Their pilot cards and
-  dials stay north of the board; allies' south of it.
+  the Data Pad's spawn list (`buildSpawnList`) and the Spawner, with no pilot card or
+  dial, and locked once in place. The first ship of each type to arrive puts its AI
+  sheet (from the Imperial AI Sheets bag, `Pieces.AI_SHEETS`) out in a row north of the
+  board. Allied ships keep their pilot cards and dials, south of the board.
 - Pieces with no art (Refueling Station tiles, docking bay entrances, Nobody Home's
   crippled shuttle) are plain labelled markers.

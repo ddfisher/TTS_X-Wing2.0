@@ -67,6 +67,19 @@ Pieces.IMPERIAL_PILOTS = {
     ["vt-49"] = "patrolleader",
 }
 
+--- The AI sheet (Imperial AI Sheets bag, assets/Items/aisheets/<name>.JPG) shown for each AI card. The TIE
+--- Advanced v1 has none.
+Pieces.AI_SHEETS = {
+    ["tie-fighter"] = "TIE-Ln-Fighter",
+    ["tie-interceptor"] = "TIE-Interceptor",
+    ["tie-advanced"] = "TIE-Advanced-x1",
+    ["tie-bomber"] = "TIE-sa-Bomber",
+    ["tie-defender"] = "TIE-d-Defender",
+    ["tie-phantom"] = "TIE-ph-Phantom",
+    ["lambda"] = "Lambda-Class-T-4A-Shuttle",
+    ["vt-49"] = "VT-49-Decimator",
+}
+
 --- Hull where the HOTAC AI statcard differs from the X-Wing ship (the TIE Advanced v1's card prints 3).
 Pieces.IMPERIAL_HULL = {
     ["tie-advanced-v1"] = 3,

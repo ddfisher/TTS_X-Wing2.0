@@ -588,7 +588,8 @@ local function spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomizati
     local rot = spawnCard.getRotation()
     local pilotCard = nil
 
-    if card ~= '' and cardB ~= nil then
+    -- pilot.noCard: a ship with no pilot card (a HOTAC AI ship goes by its AI sheet)
+    if card ~= '' and cardB ~= nil and not pilot.noCard then
         local deck = Decker.Asset(card, cardB)
         local spawnedCard = Decker.Card(deck, 1, 1)
         pilotCard = session:track(spawnedCard:spawn({ position = pos, rotation = rot }))
@@ -976,7 +977,9 @@ local function spawnPilotBundle(context, pilot, upgradeResult)
     -- ship: just the card, and any condition its ability brings.
     local cardOnly = pilot.cardOnly == true
 
-    local pilotCard = spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint, not cardOnly)
+    -- pilot.noDial: no dial (a HOTAC AI ship rolls its maneuvers)
+    local pilotCard = spawnPilotCardAndDial(context, pilot, pilotName, pilotCustomization, tint,
+        not cardOnly and not pilot.noDial)
 
     if pilot.Condition ~= nil then
         spawnAssignableAccessories(session, accessoryContext, pilot.Condition,

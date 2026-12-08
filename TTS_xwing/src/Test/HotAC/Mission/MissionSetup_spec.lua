@@ -50,13 +50,17 @@ local function table_(rebels)
             Wait.frames(function()
                 local guids = {}
                 for _, p in ipairs(list.Pilots) do
-                    local card = spawnObject({ type = "Card", position = at })
-                    card.setName(p.name)
+                    if not p.noCard then
+                        local card = spawnObject({ type = "Card", position = at })
+                        card.setName(p.name)
+                        table.insert(guids, card.getGUID())
+                    end
+                    -- like the real base, it takes its name a little after the squad is done
                     local ship = spawnObject({ type = "Custom_Model", position = at })
-                    ship.setName(p.name)
                     ship.setTable("Data", p.Data)
                     ship.addTag("Ship")
-                    table.insert(guids, card.getGUID())
+                    ship.setLock(false)
+                    Wait.frames(function() ship.setName(p.name) end, 1)
                     table.insert(guids, ship.getGUID())
                 end
                 list.onComplete(guids)
@@ -154,12 +158,23 @@ function TestMissionSetup:test_set_up_puts_the_mission_on_the_table()
                 lu.assertEquals(ally.getGUID(), ai.objectiveGUID)
             end
             lu.assertTrue(ship.hasTag(TAG))
-            -- its HOTAC pilot card's text is on its X-Wing pilot card
-            for _, obj in ipairs(missionObjects(s.name)) do
-                if obj.type == "Card" then lu.assertStrContains(obj.getDescription(), "Initiative " .. s.init) end
-            end
+            lu.assertTrue(ship.getLock(), s.name .. " locked")
+            -- no pilot card or dial: its AI sheet stands for them
+            for _, obj in ipairs(missionObjects(s.name)) do lu.assertNotEquals("Card", obj.type) end
         end
     end
+    for _, list in ipairs(world.spawnLists) do
+        for _, p in ipairs(list.Pilots) do
+            local ai = list.Faction == "galacticempire"
+            lu.assertEquals(ai, p.noCard == true)
+            lu.assertEquals(ai, p.noDial == true)
+        end
+    end
+    -- one AI sheet for the TIE/ln Fighters
+    lu.assertEquals(1, #missionObjects("AI sheet: TIE/ln Fighter"))
+    lu.assertTrue(missionObjects("AI sheet: TIE/ln Fighter")[1].getLock())
+    -- short chat lines
+    for _, m in ipairs(TTS.messages) do lu.assertTrue(#m.text <= 94, m.text) end
     lu.assertEquals(1, #TTS.messagesMatching("^HOTAC Mission: Needle in a Haystack"))
     lu.assertTrue(#TTS.messagesMatching("^Reinforcements to come") > 0)
     if os.getenv("HOTAC_ECHO") then for _, m in ipairs(TTS.messages) do print(m.text) end end
@@ -283,8 +298,40 @@ function TestMissionSetup:test_the_panel()
     TTS.settle()
     lu.assertEquals("bait", env.MissionSetup.state().plan.mission)
     lu.assertEquals(4, env.MissionSetup.state().plan.players)
-    lu.assertStrContains(UI.getValue("hotacMissionNext"), "Reinforcements: ")
+    -- a Button's label is its text attribute
+    lu.assertStrContains(UI.getAttribute("hotacMissionNext", "text"), "Reinforcements: ")
     lu.assertEquals("true", UI.getAttribute("hotacMissionSquad1", "active"))
+    lu.assertStrContains(UI.getAttribute("hotacMissionSquad1", "text"), "Bring in ")
+end
+
+function TestMissionSetup:test_chat_lines_are_wrapped()
+    local env = table_({ 3 })
+    local lines = env.MissionSetup.wrap("  one two three four five six seven\nabcdefghijklmnop", 12)
+    lu.assertEquals({ "  one two", "three four", "five six", "seven", "abcdefghijkl", "mnop" }, lines)
+end
+
+function TestMissionSetup:test_an_ai_sheet_per_ship_type()
+    local env = table_({ 3, 3, 3, 3 })
+    env.MissionSetup.setUp("local-trouble")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    while #MissionPlan.reinforcements(plan, Data) > 0 do
+        env.HotacMission_Next()
+        TTS.settle()
+    end
+    local types, sheets = {}, 0
+    for name in pairs(plan.deployed) do
+        for _, s in ipairs(MissionPlan.squad(plan, name).ships) do
+            if Pieces.AI_SHEETS[s.card] then types[s.card] = true end
+        end
+    end
+    for _, obj in ipairs(missionObjects()) do
+        if obj.getName():find("^AI sheet: ") then sheets = sheets + 1 end
+    end
+    local n = 0
+    for _ in pairs(types) do n = n + 1 end
+    lu.assertTrue(n > 1)
+    lu.assertEquals(n, sheets)
 end
 
 function TestMissionSetup:test_revenge_aces_hunt_the_pilots()

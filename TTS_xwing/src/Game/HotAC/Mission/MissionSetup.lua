@@ -10,8 +10,10 @@
     a Reinforcements button brings them in.
 
     Ships are spawned by the Data Pad's spawn list and the mod's Spawner, at a staging
-    spot off the board (north for the Empire, south for allies, where their pilot cards
-    and dials stay), then moved into place. The plan is saved with the game.
+    spot off the board (north for the Empire, south for allies), then moved into place
+    and locked. Imperial AI ships get no pilot card or dial: the first ship of each type
+    to arrive puts that type's AI sheet out north of the board instead. Allied ships,
+    flown by the players, keep theirs. The plan is saved with the game.
 
     Global requires this and calls MissionSetup.init once; the panel's buttons call the
     HotacMission_* globals defined here. Long work runs as a coroutine, a step a frame.
@@ -21,7 +23,6 @@ local MissionPlan = require("Game.HotAC.Mission.MissionPlan")
 local Geometry = require("Game.HotAC.Mission.Geometry")
 local Board = require("Game.HotAC.Mission.Board")
 local Pieces = require("Game.HotAC.Mission.Pieces")
-local Squads = require("Game.HotAC.Mission.Squads")
 local ObstaclesBag = require("Game.HotAC.ObstaclesBag")
 
 local MissionSetup = {}
@@ -34,15 +35,24 @@ MissionSetup.FORMAT = "2.0-legacy"
 MissionSetup.PROBE_GRID = 24
 --- Frames to wait for a squad to spawn before giving up on it
 MissionSetup.SPAWN_TIMEOUT = 60 * 60
---- Where spawned squads' pilot cards and dials go: the Empire's in rows north of the board, allies'
+--- Frames to wait for the clouds' meshes to load before measuring them anyway
+MissionSetup.CLOUD_LOAD_TIMEOUT = 60 * 10
+--- Where squads are spawned (and allies' pilot cards and dials stay): the Empire's in rows north of the board, allies'
 --- south of it. x runs from `x` to `maxX`; a new row starts `rowStep` further out.
 MissionSetup.STAGING = {
-    imperial = { x = -44, maxX = 34, z = 46, rowStep = 12, rotY = 180 },
+    imperial = { x = -44, maxX = 34, z = 54, rowStep = 12, rotY = 180 },
     ally = { x = -12, maxX = 6, z = -34, rowStep = -6, rotY = 0 },
 }
 --- Where clouds are put down to measure, just north of the board
 MissionSetup.MEASURE_AT = { x = -3, y = 1.5, z = 26 }
 MissionSetup.BASE_MM = { small = 40, medium = 60, large = 80, huge = 80 }
+--- The Imperial AI sheets: the bag they come from, and where they're put out (a row north of the board)
+MissionSetup.AI_SHEETS_BAG_GUID = "0c4ffb"
+MissionSetup.AI_SHEETS_BAG_NAME = "Imperial AI Sheets"
+MissionSetup.AI_SHEET_URL = "https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/Items/aisheets/"
+MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 7.5, rotY = 180, scale = 3 }
+--- Chat lines longer than this are split at spaces (TTS doesn't show very long lines well)
+MissionSetup.CHAT_WIDTH = 90
 
 local COLOR = { info = { 0.85, 0.85, 0.85 }, title = { 1, 0.8, 0.3 }, imperial = { 1, 0.45, 0.4 }, ally = { 0.55, 0.8, 1 }, warn = { 1, 0.6, 0.2 } }
 
@@ -54,6 +64,7 @@ local state = {
     plan = nil,     -- the MissionPlan, once a mission is set up
     layout = nil,   -- { obstacles = {...}, pieces = {...} } as placed (engine frame)
     staging = {},   -- next staging spot per side { x, z }
+    sheets = {},    -- the AI sheets out on the table, by AI card (ship type)
     busy = false,
 }
 
@@ -63,8 +74,38 @@ function MissionSetup.data()
     return data
 end
 
+--- Splits text into lines of at most `width` characters, at spaces (and at its own line breaks).
+function MissionSetup.wrap(text, width)
+    local lines = {}
+    for para in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+        -- a paragraph keeps its indent
+        local line = para:match("^%s*")
+        for word in para:gmatch("%S+") do
+            if line:match("^%s*$") then
+                line = line .. word
+            elseif #line + 1 + #word <= width then
+                line = line .. " " .. word
+            else
+                lines[#lines + 1] = line
+                line = word
+            end
+        end
+        -- a word longer than a line is cut
+        while #line > width do
+            lines[#lines + 1] = line:sub(1, width)
+            line = line:sub(width + 1)
+        end
+        lines[#lines + 1] = line
+    end
+    return lines
+end
+
 local function say(text, color)
-    printToAll(text, color or COLOR.info)
+    local lines = MissionSetup.wrap(text, MissionSetup.CHAT_WIDTH)
+    for i, line in ipairs(lines) do
+        -- the lines after the first indented, so a long message still reads as one
+        if line ~= "" or i == 1 then printToAll((i > 1 and "    " or "") .. line, color or COLOR.info) end
+    end
 end
 
 -- Running long work a step a frame
@@ -84,32 +125,50 @@ local function waitUntil(cond, frames)
     return true
 end
 
+--- A yield for long sums (the obstacle layout): it gives the frame back only once it has run a while,
+--- so the work goes as fast as it can without freezing the game.
+local function spreadOut()
+    local clock = os and os.clock
+    local since = clock and clock() or 0
+    return function()
+        if clock and clock() - since < 0.012 then return end
+        coroutine.yield()
+        since = clock and clock() or 0
+    end
+end
+
 local refreshUI
+
+--- What the work running now is doing, shown on the panel (and in a failure)
+local function step(what)
+    state.step = what
+    if refreshUI then refreshUI() end
+end
 
 --- Runs fn as a coroutine, a step a frame, unless something else is running.
 local function run(what, fn)
     if state.busy then
-        say("HOTAC: still busy with " .. state.busy .. ", try again in a moment.", COLOR.warn)
+        say("HOTAC: still busy with " .. state.busy .. (state.step and (" (" .. state.step .. ")") or "") .. ", try again in a moment.", COLOR.warn)
         return false
     end
-    state.busy = what
+    state.busy, state.step = what, nil
     local co = coroutine.create(fn)
-    local function step()
+    local function resume()
         local ok, err = coroutine.resume(co)
         if not ok then
-            state.busy = false
-            say("HOTAC: " .. what .. " failed: " .. tostring(err), COLOR.warn)
+            say("HOTAC: " .. what .. " failed" .. (state.step and (" while " .. state.step) or "") .. ": " .. tostring(err), COLOR.warn)
+            state.busy, state.step = false, nil
             refreshUI()
             return
         end
         if coroutine.status(co) == "dead" then
-            state.busy = false
+            state.busy, state.step = false, nil
             refreshUI()
             return
         end
-        Wait.frames(step, 1)
+        Wait.frames(resume, 1)
     end
-    step()
+    resume()
     return true
 end
 
@@ -323,10 +382,20 @@ local function applyStats(pilot, spec)
     pilot.Hull = (pilot.Hull or 0) + (spec.extraHull or 0)
 end
 
+--- The name a spawned ship base goes by: the spawn list's (its Data or UiData), or its own.
+local function shipName(obj)
+    local data = obj.getTable("Data") or {}
+    local ui = obj.getTable("UiData") or {}
+    local name = obj.getName()
+    if name ~= nil and name ~= "" then return name end
+    return data.name or ui.name
+end
+
 --- Spawns ships through the Data Pad's spawn list and the Spawner, at a staging spot, then moves each
---- to its place. specs: { { xws, name, init, pose = { x, y, h } (engine frame), ... } }. Returns the
---- ships by name (missing ones left out). Runs in a coroutine.
-local function spawnShips(specs, faction, side)
+--- to its place and locks it. specs: { { xws, name, init, pose = { x, y, h } (engine frame), ... } }.
+--- ai: AI ships, spawned with no pilot card or dial. Returns the ships by name (missing ones left
+--- out). Runs in a coroutine.
+local function spawnShips(specs, faction, side, ai)
     if #specs == 0 then return {} end
     local pad = dataPad()
     if pad == nil then error("can't find the Data Pad to spawn ships with") end
@@ -346,6 +415,10 @@ local function spawnShips(specs, faction, side)
         p.name = s.name
         p.Data.name = s.name
         p.Data.initiative = s.init
+        if ai then
+            p.noCard = true
+            p.noDial = true
+        end
         applyStats(p, s)
     end
     list.Customization = customization
@@ -371,17 +444,31 @@ local function spawnShips(specs, faction, side)
     if not finished then error("the squad took too long to spawn") end
     if guids == nil then error("the Spawner failed: " .. tostring(failure)) end
 
-    -- everything it spawned is the mission's; the ships by name
-    local ships, cards, spawned = {}, {}, {}
+    -- everything it spawned is the mission's; the ships by name (the Spawner spawns them in the
+    -- list's order, so a ship whose name hasn't come through yet goes by its place in it)
+    local ships, spawned, inOrder = {}, {}, {}
     for _, guid in ipairs(guids) do
         local obj = getObjectFromGUID(guid)
         if obj ~= nil then
             tagged(obj)
             spawned[#spawned + 1] = obj
-            if obj.hasTag("Ship") then
-                ships[obj.getName()] = obj
-            elseif obj.type == "Card" then
-                cards[obj.getName()] = obj
+            if obj.hasTag("Ship") then inOrder[#inOrder + 1] = obj end
+        end
+    end
+    local wanted = {}
+    for _, spec in ipairs(specs) do wanted[spec.name] = true end
+    for _, obj in ipairs(inOrder) do
+        local name = shipName(obj)
+        if name and wanted[name] and not ships[name] then ships[name] = obj end
+    end
+    if #inOrder == #specs then
+        for i, spec in ipairs(specs) do
+            if ships[spec.name] == nil then
+                local taken = false
+                for _, obj in pairs(ships) do
+                    if obj == inOrder[i] then taken = true end
+                end
+                if not taken then ships[spec.name] = inOrder[i] end
             end
         end
     end
@@ -394,6 +481,7 @@ local function spawnShips(specs, faction, side)
             local rot = { 0, Board.shipRotY(spec.pose.h), 0 }
             ship.setPosition(to)
             ship.setRotation(rot)
+            ship.setLock(true)
             -- the turret arc indicators the Spawner put down on the ship
             for _, obj in ipairs(spawned) do
                 if obj ~= ship and tostring(obj.getName()):find("Arc Indicator", 1, true) then
@@ -408,7 +496,51 @@ local function spawnShips(specs, faction, side)
             say("HOTAC: " .. spec.name .. " didn't spawn.", COLOR.warn)
         end
     end
-    return ships, cards
+    return ships
+end
+
+--- The saved-object table of the AI sheet for an AI card, from the Imperial AI Sheets bag (nil if the bag
+--- isn't there or hasn't it).
+local function sheetData(file)
+    local bag = getObjectFromGUID(MissionSetup.AI_SHEETS_BAG_GUID) or findByName(MissionSetup.AI_SHEETS_BAG_NAME, true)
+    for _, d in ipairs(contentsOf(bag)) do
+        for _, deck in pairs(d.CustomDeck or {}) do
+            if tostring(deck.FaceURL or ""):find("/" .. file .. ".JPG", 1, true) then return d end
+        end
+    end
+    return nil
+end
+
+--- Puts out the AI sheet of each ship type in a squad that has none out yet, in a row north of the board.
+local function showSheets(deployed)
+    for _, s in ipairs(deployed.ships) do
+        local file = Pieces.AI_SHEETS[s.card]
+        local out = state.sheets[s.card]
+        if file and not (out and getObjectFromGUID(out)) then
+            local n = 0
+            for _ in pairs(state.sheets) do n = n + 1 end
+            local at = MissionSetup.SHEETS_AT
+            local pos = { at.x + n * at.step, 1.05, at.z }
+            local rot = { 0, at.rotY, 0 }
+            local d = sheetData(file)
+            local obj
+            if d then
+                obj = spawnObjectData({ data = d, position = pos, rotation = rot })
+            else
+                local url = MissionSetup.AI_SHEET_URL .. file .. ".JPG"
+                obj = spawnObject({ type = "CardCustom", position = pos, rotation = rot, scale = { at.scale, 1, at.scale }, sound = false })
+                obj.setCustomObject({ face = url, back = url })
+            end
+            tagged(obj)
+            local ai
+            for _, c in ipairs(MissionSetup.data().aiCards or {}) do
+                if c.id == s.card then ai = c end
+            end
+            obj.setName("AI sheet: " .. (ai and ai.name or s.card))
+            obj.setLock(true)
+            state.sheets[s.card] = obj.getGUID()
+        end
+    end
 end
 
 --- Makes a ship an AI ship with its HOTAC orders (Global SetHotacAI where the AI has it).
@@ -437,6 +569,7 @@ end
 --- The ships of a squad the plan has just deployed: spawned, put in formation and given their AI.
 local function spawnSquad(deployed)
     local d = MissionSetup.data()
+    step("spawning " .. deployed.name)
     local specs = {}
     for _, s in ipairs(deployed.ships) do
         specs[#specs + 1] = {
@@ -450,7 +583,7 @@ local function spawnSquad(deployed)
         }
         if specs[#specs].xws == nil then error("no X-Wing pilot for the AI card " .. tostring(s.card)) end
     end
-    local ships, cards = spawnShips(specs, "galacticempire", "imperial")
+    local ships = spawnShips(specs, "galacticempire", "imperial", true)
     local objectiveGUID = nil
     local objective = deployed.ships[1] and deployed.ships[1].objective
     if objective then
@@ -484,17 +617,9 @@ local function spawnSquad(deployed)
                 objectiveGUID = objectiveGUID,
                 hunting = s.hunting,
             })
-            -- the HOTAC pilot card it drew, on its X-Wing pilot card
-            local card = cards[s.name]
-            if card ~= nil then
-                local ai = Squads.newDeck(d).ai[s.card]
-                local text = { string.format("HOTAC: %s%s, Initiative %d%s", s.elite and "Elite " or "", ai and ai.name or s.card,
-                    s.init, (s.pilotNumber and s.pilotNumber ~= "" and not s.noCard) and (" (Imperial pilot card " .. s.pilotNumber .. ")") or "") }
-                for _, a in ipairs(s.abilities or {}) do text[#text + 1] = a.name .. ": " .. a.text end
-                card.setDescription(table.concat(text, "\n"))
-            end
         end
     end
+    showSheets(deployed)
     local sq = MissionPlan.squad(state.plan, deployed.name)
     say(deployed.name .. " arrives at vector " .. deployed.vector .. ":", COLOR.imperial)
     for _, line in ipairs(MissionPlan.describeSquad(d, sq)) do say("  " .. line, COLOR.imperial) end
@@ -552,24 +677,42 @@ local function placeObstacles(plan, d)
     -- clouds are put down to measure first; the layout uses what they really cover
     local outlines, cloudObjs = {}, {}
     local at = MissionSetup.MEASURE_AT
+    local clouds = 0
     for i, k in ipairs(kinds) do
         if k.kind == "gas" then
             local c = shapes.gas[k.shape]
-            local obj = spawnPiece(c.data, { at.x, at.y, at.z }, 0, c.name)
+            -- below the table until it's measured
+            local obj = spawnPiece(c.data, { at.x, -5, at.z }, 0, c.name)
             obj.setLock(true)
             -- an ion cloud is an obstacle (p32)
             obj.addTag("Obstacle")
             cloudObjs[i] = obj
-            waitUntil(function() return not obj.spawning and not obj.loading_custom end, 600)
-            waitFrames(3)
+            clouds = clouds + 1
+        end
+    end
+    if clouds > 0 then
+        step("measuring " .. clouds .. " cloud" .. (clouds == 1 and "" or "s"))
+        -- all loading at once (their meshes come from the web), 10 seconds at most
+        local loaded = waitUntil(function()
+            for _, obj in pairs(cloudObjs) do
+                if obj.spawning or obj.loading_custom then return false end
+            end
+            return true
+        end, MissionSetup.CLOUD_LOAD_TIMEOUT)
+        if not loaded then say("HOTAC: the clouds' meshes are slow to load; measuring them as they are.", COLOR.warn) end
+        waitFrames(3)
+        for i, obj in pairs(cloudObjs) do
+            obj.setPosition({ at.x, at.y, at.z })
+            waitFrames(1)
             outlines[i] = measureOutline(obj)
             if outlines[i] == nil then
-                say("HOTAC: couldn't measure " .. c.name .. "; laying it out as the printed cloud.", COLOR.warn)
+                say("HOTAC: couldn't measure " .. obj.getName() .. "; laying it out as the printed cloud.", COLOR.warn)
             end
             obj.setPosition({ at.x, -5, at.z })
         end
     end
-    local placed = MissionPlan.layOutObstacles(plan, d, kinds, shapes, outlines, coroutine.yield)
+    step("laying out " .. #kinds .. " obstacles")
+    local placed = MissionPlan.layOutObstacles(plan, d, kinds, shapes, outlines, spreadOut())
     local core = obstaclesBagContents()
     local hotac = hotacContents()
     local used = {}
@@ -717,6 +860,7 @@ end
 local function clearTable()
     for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do obj.destruct() end
     state.staging = {}
+    state.sheets = {}
 end
 
 function MissionSetup.setUp(missionId)
@@ -739,8 +883,11 @@ function MissionSetup.setUp(missionId)
         state.plan = plan
         state.layout = { obstacles = {}, pieces = {} }
         announce(plan, d, how)
+        step("placing obstacles")
         state.layout.obstacles = placeObstacles(plan, d)
+        step("placing the mission's pieces")
         state.layout.pieces = placePieces(plan, d, state.layout.obstacles)
+        step("letting the pieces settle")
         settleAndLock()
         for _, name in ipairs(MissionPlan.firstWave(plan, d)) do
             local deployed = MissionPlan.deploy(plan, d, name, occupiedNow())
@@ -819,7 +966,7 @@ local function countOptions()
 end
 
 local function button(id, text, onClick, extra)
-    local a = { id = id, onClick = onClick, minHeight = "34", fontSize = "15" }
+    local a = { id = id, onClick = onClick, text = text, minHeight = "34", fontSize = "15" }
     for k, v in pairs(extra or {}) do a[k] = v end
     return { tag = "Button", attributes = a, value = text }
 end
@@ -840,7 +987,7 @@ local function panelXml(active)
     local function countChoice(n) return (n or 0) > 0 and tostring(n) or "Auto" end
     local squads = {}
     for i = 1, SQUAD_BUTTONS do
-        squads[#squads + 1] = button("hotacMissionSquad" .. i, "", "HotacMission_Squad", { active = "false", fontSize = "13", minHeight = "28" })
+        squads[#squads + 1] = button("hotacMissionSquad" .. i, "Bring in a squad", "HotacMission_Squad", { active = "false", fontSize = "13", minHeight = "28" })
     end
     local children = {
         { tag = "HorizontalLayout", attributes = { minHeight = "34", childForceExpandWidth = "false" }, children = {
@@ -901,13 +1048,18 @@ local function showPanel(show)
     Wait.condition(function() refreshUI() end, function() return not UI.loading end, 5)
 end
 
+--- A button's label (a Button's text is its "text" attribute: UI.setValue doesn't change it)
+local function setButtonText(id, value)
+    UI.setAttribute(id, "text", value)
+end
+
 --- The panel's texts and buttons, as things stand.
 refreshUI = function()
     if not panelBuilt() then return end
     local d = MissionSetup.data()
     local info
     if state.busy then
-        info = "Working: " .. state.busy .. "..."
+        info = "Working: " .. state.busy .. (state.step and (": " .. state.step) or "") .. "..."
     elseif state.plan then
         local m = MissionPlan.missionById(d, state.plan.mission)
         info = string.format("On the table: %s, %d players, Rebel Initiative %d.", m.name, state.plan.players, state.plan.rebelInit)
@@ -924,17 +1076,17 @@ refreshUI = function()
         for _, r in ipairs(later) do
             if r.arrival == due then names[#names + 1] = r.name end
         end
-        UI.setValue("hotacMissionNext", "Reinforcements: " .. table.concat(names, ", ") .. " (" .. MissionPlan.arrivalText(due) .. ")")
+        setButtonText("hotacMissionNext", "Reinforcements: " .. table.concat(names, ", ") .. " (" .. MissionPlan.arrivalText(due) .. ")")
         UI.setAttribute("hotacMissionNext", "interactable", "true")
     else
-        UI.setValue("hotacMissionNext", state.plan and "No reinforcements left" or "Reinforcements")
+        setButtonText("hotacMissionNext", state.plan and "No reinforcements left" or "Reinforcements")
         UI.setAttribute("hotacMissionNext", "interactable", "false")
     end
     for i = 1, SQUAD_BUTTONS do
         local r = later[i]
         local id = "hotacMissionSquad" .. i
         if r then
-            UI.setValue(id, string.format("Bring in %s now (due %s)", r.name, MissionPlan.arrivalText(r.arrival)))
+            setButtonText(id, string.format("Bring in %s now (due %s)", r.name, MissionPlan.arrivalText(r.arrival)))
             UI.setAttribute(id, "active", "true")
         else
             UI.setAttribute(id, "active", "false")
@@ -1005,6 +1157,7 @@ function MissionSetup.save()
         plan = state.plan,
         layout = state.layout,
         staging = state.staging,
+        sheets = state.sheets,
     }
 end
 
@@ -1013,6 +1166,7 @@ function MissionSetup.restore(saved)
     state.plan = saved.plan
     state.layout = saved.layout
     state.staging = saved.staging or {}
+    state.sheets = saved.sheets or {}
     if state.plan then state.plan.deployed = state.plan.deployed or {} end
 end
 
