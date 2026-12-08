@@ -16,6 +16,10 @@ Right-click the table (not a ship) for the AI's round:
 - **AI: activate all**: every AI ship still to activate this round.
 - **AI: new round**: start a new round without activating anything.
 
+Moving the Turn Marker to the next turn also starts that AI round (unless the
+AI has already started it itself). Resetting the marker's counter and dropping
+it on turn 1 starts the AI over at round 1.
+
 Right-click an AI ship for:
 
 - **AI move and action** / **AI move only**: activate just that ship.
@@ -24,8 +28,11 @@ Right-click an AI ship for:
   formation breaks (p23, condition 3). Collisions with Rebels are noticed
   automatically; damage isn't.
 
-The chat explains each choice: the target, the table and roll, swerves, keeping
-to the board.
+The chat gives one line per AI ship: its name, behaviour and formation, what
+it's after (its target, in red), and anything players should know, such as
+flying its formation's maneuver, swerving round an obstacle or keeping to the
+board. To also see how it chose (arcs, ranges, tables and rolls), the host
+can type `/execute AIModule.verbose = true` in the chat.
 
 ## Setting a ship's behaviour
 

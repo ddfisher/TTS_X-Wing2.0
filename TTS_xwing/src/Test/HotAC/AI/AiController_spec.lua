@@ -190,7 +190,11 @@ function T:test_formation_shares_the_leaders_target_and_maneuver()
     lu.assertEquals(p2.move, 's2')
     lu.assertEquals(p2.target, x)
     lu.assertEquals(w.rolled, 1) -- it didn't roll
-    lu.assertStrContains(table.concat(p2.notes, '; '), 'flies in formation')
+    lu.assertStrContains(table.concat(p2.notes, '; '), "flies its formation's maneuver")
+    lu.assertEquals(p2.goal, { verb = 'targets', name = 'X-Wing' })
+    -- the table roll is detail for debugging, not for the chat
+    lu.assertStrContains(table.concat(p1.debug, '; '), 'table, rolled')
+    lu.assertEquals(p1.notes, {})
 end
 
 function T:test_a_stressed_follower_cant_fly_a_red_formation_maneuver()
@@ -207,7 +211,7 @@ function T:test_a_stressed_follower_cant_fly_a_red_formation_maneuver()
     lu.assertNotEquals(p2.move, 'k4')
     lu.assertNotEquals(M.difficulty(TIE_DIAL, p2.move), 'r')
     lu.assertEquals(w.rolled, 2)
-    lu.assertStrContains(table.concat(p2.notes, '; '), "can't fly its formation's red k4")
+    lu.assertStrContains(table.concat(p2.notes, '; '), "can't fly its formation's red maneuver")
 end
 
 function T:test_an_ionised_ship_flies_the_ion_maneuver_but_still_chooses_for_its_formation()
@@ -302,7 +306,7 @@ function T:test_hunting_ace_targets_its_rebel_over_a_nearer_one()
     local wedge = w.add({ id = 'wedge', name = 'Wedge', side = 'rebel', pose = { x = 200, z = 300, rot = FACE_T } })
     local plan = C.new(w.world):plan(s)
     lu.assertEquals(plan.target, wedge)
-    lu.assertStrContains(table.concat(plan.notes, '; '), 'hunts Wedge')
+    lu.assertEquals(plan.goal, { verb = 'hunts', name = 'Wedge' })
 end
 
 function T:test_hunting_ace_whose_rebel_is_gone_targets_the_nearest()

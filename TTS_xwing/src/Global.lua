@@ -843,9 +843,28 @@ Entry points:
 ]]
 
 AIModule.YELLOW = { 1.0, 1.0, 0.2, 0.9 }
+AIModule.GREY = { 0.7, 0.7, 0.7, 0.9 }
+-- What an AI ship is after stands out in the chat in this colour (BBCode hex)
+AIModule.TARGET_HEX = 'FF7070'
+-- Set to true (the host types /execute AIModule.verbose = true in the chat) to also show how
+-- each AI ship chose its maneuver: arcs, ranges, tables and rolls
+AIModule.verbose = false
 
 local function aiSay(text)
     printToAll(text, AIModule.YELLOW)
+end
+
+-- One chat line for an AI ship's activation:
+-- "Alpha 2 (Attack AI, formation Alpha) targets X-Wing; flies its formation's maneuver"
+AIModule.ActivationLine = function(name, label, goal, notes)
+    local line = string.format('%s (%s)', name, label)
+    if goal then
+        line = line .. ' ' .. goal.verb .. ' [' .. AIModule.TARGET_HEX .. ']' .. tostring(goal.name) .. '[-]'
+    end
+    if notes and #notes > 0 then
+        line = line .. (goal and '; ' or ': ') .. table.concat(notes, '; ')
+    end
+    return line
 end
 
 local function igu2mm(v)
@@ -980,6 +999,11 @@ end
 -- Any object an objective names (a station, a token marking an escape area)
 world.findObject = function(names)
     return AIModule.FindNamedObjects(names, false)[1]
+end
+
+world.nameOf = function(obj)
+    local ok, name = pcall(function() return obj.getName() end)
+    return ok and name ~= '' and name or nil
 end
 
 world.position = function(obj)
@@ -1201,9 +1225,11 @@ AIModule.PerformManeuver = function(ship, take_action, onDone)
     end
 
     local info = world.info(ship)
-    aiSay('Performing AI routine for ' .. ship.getName() .. ' (' .. AiBehaviour.describe(info.config, info.strikeTargets) .. ')')
-    for _, note in ipairs(plan.notes) do
-        aiSay('  ' .. note)
+    aiSay(AIModule.ActivationLine(ship.getName(), AiBehaviour.label(info.config, info.strikeTargets), plan.goal, plan.notes))
+    if AIModule.verbose then
+        for _, line in ipairs(plan.debug or {}) do
+            printToAll('    ' .. line, AIModule.GREY)
+        end
     end
 
     if plan.destroyed then
@@ -1314,7 +1340,7 @@ AIModule.ManeuverPostShipRest = function(ship)
         aiSay(string.format('%s flees off the %s edge: remove it from play.', ship.getName(),
             AiGeometry.EDGE_NAMES[result.escaped] or result.escaped))
     elseif AIModule.current_move.difficulty == 'r' then
-        aiSay(ship.getName() .. ' flew a red maneuver: no stress, but it skips its actions.')
+        aiSay(ship.getName() .. ' flew a red maneuver: action skipped')
     elseif may_act then
         if result.protect then
             -- Escort AI: the Protect action on its escort target at range 1 (p19, p36)
@@ -1389,7 +1415,7 @@ AIModule.StartSequence = function(all)
     end
     if #ships == 0 then
         local round = ctl:newRound()
-        aiSay(string.format('Every AI ship has activated: round %d begins.', round))
+        aiSay(string.format('AI round %d begins.', round))
         if all then
             ships = ctl:remaining()
         else
@@ -1401,20 +1427,16 @@ AIModule.StartSequence = function(all)
         end
     end
     AIModule.sequence.running = true
-    local names = {}
-    for _, s in ipairs(ships) do table.insert(names, s.getName()) end
-    if all then
-        aiSay('AI activation: ' .. table.concat(names, ', '))
-    else
-        aiSay(string.format('AI activation, Initiative %d: %s', init, table.concat(names, ', ')))
+    if not all then
+        aiSay(string.format('AI Initiative %d', init))
     end
     AIModule.RunSequence(ships, 1, function()
         AIModule.ClearCache()
         local nextShips, nextInit = AIModule.Controller():nextStep()
         if all or #nextShips == 0 then
-            aiSay('Every AI ship has activated this round. Rebels still to move go now.')
+            aiSay('The AI is done for this round. Rebels still to move go now.')
         else
-            aiSay(string.format('AI Initiative %d done. Rebels at Initiative %d or less move now; then activate the AI again (next: Initiative %d).',
+            aiSay(string.format('AI Initiative %d done. Next: Rebels at Initiative %d or less, then AI Initiative %d.',
                 init, nextInit - 1, nextInit))
         end
     end)
@@ -1434,6 +1456,37 @@ function AINewRound()
         return
     end
     aiSay(string.format('AI round %d begins: every AI ship can activate again.', AIModule.Controller():newRound()))
+end
+
+-- The Turn Marker was dropped on turn `turn`: the AI starts that round, unless
+-- it already has. (The AI starts the next round itself when every AI ship has
+-- activated and it's told to activate again, so the marker may be behind it.)
+-- Turn 1 after a later round is a new game: the marker's counter was reset.
+AIModule.ApplyTurn = function(turn)
+    local round = AIModule.Controller().state.round or 1
+    if turn <= round and not (turn == 1 and round > 1) then
+        return false
+    end
+    AIModule.Controller():newRound(turn)
+    if #AIModule.Controller():shipsInPlay() > 0 then
+        aiSay(string.format('AI round %d begins.', turn))
+    end
+    return true
+end
+
+function AITurnMarkerRound(args)
+    local turn = tonumber(args and args.turn)
+    if turn == nil or turn < 1 then
+        return
+    end
+    if AIModule.sequence.running or AIModule.current_move.in_progress then
+        -- let the activation under way finish first
+        Wait.condition(function() AIModule.ApplyTurn(turn) end, function()
+            return not AIModule.sequence.running and not AIModule.current_move.in_progress
+        end, 60, function() AIModule.ApplyTurn(turn) end)
+        return
+    end
+    AIModule.ApplyTurn(turn)
 end
 
 -- Mission setup: a ship's AI settings (see AiBehaviour.lua), and make it an AI ship

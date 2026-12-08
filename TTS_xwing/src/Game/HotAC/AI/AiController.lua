@@ -98,8 +98,9 @@ function C:remaining()
     return ships
 end
 
-function C:newRound()
-    self.state.round = (self.state.round or 1) + 1
+-- Starts the next round, or round `round` (from the Turn Marker)
+function C:newRound(round)
+    self.state.round = round or ((self.state.round or 1) + 1)
     self.state.activated = {}
     return self.state.round
 end
@@ -108,7 +109,7 @@ end
 -- Choosing the maneuver (steps 1 and 2)
 
 -- The maneuver from the statcard's table for a target ship
-function C:tableManeuver(ship, info, target, stressed, beh, notes)
+function C:tableManeuver(ship, info, target, stressed, beh, debug)
     local world, rs = self.world, self.world.ruleSet()
     local b = world.targetBearing(ship, target)
     local arc, range, closing = b.arc, b.range, b.closing
@@ -124,25 +125,25 @@ function C:tableManeuver(ship, info, target, stressed, beh, notes)
     local bracket = M.rangeBracket(range, closing, stressed)
     local d6 = world.d6()
     local code = M.rollTable(beh.move_table, arc, bracket, d6, rs.flipArc)
-    table.insert(notes, string.format('%s in its %s arc at range %d%s: %s table, rolled %d',
+    table.insert(debug, string.format('%s in its %s arc at range %d%s: %s table, rolled %d',
         world.info(target).name or 'target', arc, range,
         stressed and '' or (closing and ', closing' or ', fleeing'), bracket, d6))
-    return self:onDial(info, beh, code, stressed, notes)
+    return self:onDial(info, beh, code, stressed, debug)
 end
 
 -- Keeps a rolled maneuver to one the ship can fly (the closest speed for its bearing)
-function C:onDial(info, beh, code, stressed, notes)
+function C:onDial(info, beh, code, stressed, debug)
     local dial = M.dial(info.moveSet, stressed)
     if code == nil then
         local c = M.closestSpeed(dial, 's2', 2) or 's1'
-        table.insert(notes, 'no maneuver in the table: flies ' .. c)
+        table.insert(debug, 'no maneuver in the table: flies ' .. c)
         return c
     end
     if M.onDial(dial, code) then return code end
     if not stressed and beh.special_move_difficulties and beh.special_move_difficulties[code] then return code end
     local c = M.closestSpeed(dial, code, M.speedOf(code) or 2)
     if c then
-        table.insert(notes, code .. ' is not on its dial: flies ' .. c)
+        table.insert(debug, code .. ' is not on its dial: flies ' .. c)
         return c
     end
     return code
@@ -156,17 +157,17 @@ function C:fleeDestination(ship, info)
         local obj = world.findObject({ cfg.fleeTo })
         if obj then
             local p = world.position(obj)
-            return { point = p, edge = board and G.nearestEdge(p, board), onEdge = false, why = 'toward ' .. cfg.fleeTo }
+            return { point = p, edge = board and G.nearestEdge(p, board), onEdge = false, goal = { verb = 'flees toward', name = cfg.fleeTo } }
         end
         say(self, string.format('%s: can\'t find "%s" to flee toward; flees to the nearest edge', info.name, cfg.fleeTo))
     end
     if not board then return nil end
     local edge = B.fleeEdge(cfg) or G.nearestEdge(info.pose, board)
-    return { point = G.edgePoint(info.pose, edge, board), edge = edge, onEdge = true, why = 'to the ' .. G.EDGE_NAMES[edge] .. ' edge' }
+    return { point = G.edgePoint(info.pose, edge, board), edge = edge, onEdge = true, goal = { verb = 'flees to', name = 'the ' .. G.EDGE_NAMES[edge] .. ' edge' } }
 end
 
 -- The maneuver toward a point (a Flee AI's edge or escape point, a Strike objective that isn't a ship)
-function C:pointManeuver(ship, info, dest, fastest, stressed, beh, notes)
+function C:pointManeuver(ship, info, dest, fastest, stressed, beh, debug)
     local world, rs = self.world, self.world.ruleSet()
     local code, detail = M.towardPoint({
         pose = info.pose, size = info.size, point = dest.point,
@@ -175,47 +176,51 @@ function C:pointManeuver(ship, info, dest, fastest, stressed, beh, notes)
         moveTable = beh.move_table, d6 = world.d6,
         degreesToArc = rs.degreesToArc, flipArc = rs.flipArc,
     })
-    table.insert(notes, detail)
+    table.insert(debug, detail)
     return code
 end
 
 -- Steps 1 and 2 for a ship choosing for itself (and its formation):
 -- returns { move, target (ship), point, edge, fleeing }
-function C:choose(ship, info, behaviour, stressed, beh, notes)
+function C:choose(ship, info, behaviour, stressed, beh, notes, debug)
     local world = self.world
+    local function nameOf(obj, fallback)
+        local i = world.info(obj)
+        return (i and i.name) or fallback or 'its target'
+    end
     if behaviour == 'flee' then
         local dest = self:fleeDestination(ship, info)
         if not dest then
-            table.insert(notes, 'flee AI needs the HotAC play mat to find the board edges: flies as Attack AI')
+            table.insert(notes, 'no HotAC play mat to find the board edges: flies as Attack AI')
         else
-            table.insert(notes, 'flees ' .. dest.why)
-            local code = self:pointManeuver(ship, info, dest, true, stressed, beh, notes)
-            return { move = code, point = dest.point, edge = dest.edge, fleeing = true }
+            local code = self:pointManeuver(ship, info, dest, true, stressed, beh, debug)
+            return { move = code, point = dest.point, edge = dest.edge, fleeing = true, goal = dest.goal }
         end
     end
     if behaviour == 'strike' then
         local objectives = B.objectives(info.config, info.strikeTargets)
         local target = world.strikeTarget(ship, objectives)
         if target then
-            table.insert(notes, 'strike: targets its objective ' .. (world.info(target).name or ''))
-            return { move = self:tableManeuver(ship, info, target, stressed, beh, notes), target = target }
+            return { move = self:tableManeuver(ship, info, target, stressed, beh, debug), target = target,
+                goal = { verb = 'targets', name = nameOf(target) } }
         end
         local obj = world.findObject(objectives)
         if obj then
-            table.insert(notes, 'strike: heads for its objective')
             local p = world.position(obj)
-            return { move = self:pointManeuver(ship, info, { point = p }, false, stressed, beh, notes), point = p }
+            local name = (world.nameOf and world.nameOf(obj)) or objectives[1] or 'its objective'
+            return { move = self:pointManeuver(ship, info, { point = p }, false, stressed, beh, debug), point = p,
+                goal = { verb = 'heads for', name = name } }
         end
         -- "Strike squads with nothing to pursue fly as Attack squads"
-        table.insert(notes, 'strike: its objective is gone: flies as Attack AI')
+        table.insert(notes, 'its objective is gone: flies as Attack AI')
     end
     -- A hunting Ace (Revenge) goes after its assigned Rebel while that Rebel is in play
     local hunted = info.config and info.config.hunting
     if type(hunted) == 'string' and hunted ~= '' then
         local prey = world.strikeTarget(ship, { hunted })
         if prey then
-            table.insert(notes, 'hunts ' .. (world.info(prey).name or hunted))
-            return { move = self:tableManeuver(ship, info, prey, stressed, beh, notes), target = prey }
+            return { move = self:tableManeuver(ship, info, prey, stressed, beh, debug), target = prey,
+                goal = { verb = 'hunts', name = nameOf(prey, hunted) } }
         end
     end
     local target = world.selectTarget(ship)
@@ -224,8 +229,8 @@ function C:choose(ship, info, behaviour, stressed, beh, notes)
         table.insert(notes, 'no target: flies straight')
         return { move = code }
     end
-    table.insert(notes, 'targets ' .. (world.info(target).name or 'its target'))
-    return { move = self:tableManeuver(ship, info, target, stressed, beh, notes), target = target }
+    return { move = self:tableManeuver(ship, info, target, stressed, beh, debug), target = target,
+        goal = { verb = 'targets', name = nameOf(target) } }
 end
 
 ----------------------------------------------------------------------------
@@ -238,7 +243,9 @@ end
 --   plan.behaviour, plan.fleeing, plan.exitEdge (the edge it may leave by)
 --   plan.obstacle: the obstacle it will overlap, if any
 --   plan.destroyed: it can't stay on the board
---   plan.notes: the reasoning, for the chat
+--   plan.goal: { verb, name }: what it's after, for the chat ('targets', 'X-Wing')
+--   plan.notes: what else players should know (formation, ionized, swerves, board edge)
+--   plan.debug: how it chose (arcs, ranges, tables, rolls)
 function C:plan(ship)
     local world = self.world
     local info = world.info(ship)
@@ -250,8 +257,8 @@ function C:plan(ship)
     local behaviour = B.behaviourOf(cfg, info.strikeTargets)
     local stressed = (info.stress or 0) > 0
     local ionised = info.ionised and true or false
-    local notes = {}
-    local plan = { ship = ship, id = info.id, behaviour = behaviour, notes = notes, ionised = ionised, stressed = stressed }
+    local notes, debug = {}, {}
+    local plan = { ship = ship, id = info.id, behaviour = behaviour, notes = notes, debug = debug, ionised = ionised, stressed = stressed }
 
     -- formations: the first of it to activate chooses, the rest fly its choice (p19)
     local formation = cfg.formation
@@ -259,7 +266,7 @@ function C:plan(ship)
     local choice
     if shared then
         choice = { target = shared.target and world.getShip and world.getShip(shared.target) or nil,
-            point = shared.point, edge = shared.edge, fleeing = shared.fleeing }
+            point = shared.point, edge = shared.edge, fleeing = shared.fleeing, goal = shared.goal }
         if shared.target and not choice.target then choice.target = nil end
         local how = F.followerMove(ionised, stressed, M.difficulty(info.moveSet, shared.move))
         if how == 'ion' then
@@ -267,45 +274,46 @@ function C:plan(ship)
             table.insert(notes, 'ionized: flies the ion maneuver')
         elseif how == 'own' then
             -- a stressed ship can't fly its formation's red maneuver: it rolls on its stressed table
-            table.insert(notes, string.format("can't fly its formation's red %s while stressed", shared.move))
+            table.insert(notes, "stressed: can't fly its formation's red maneuver")
             if choice.target then
-                choice.move = self:tableManeuver(ship, info, choice.target, stressed, beh, notes)
+                choice.move = self:tableManeuver(ship, info, choice.target, stressed, beh, debug)
             elseif choice.point then
                 choice.move = self:pointManeuver(ship, info, { point = choice.point, edge = choice.edge, onEdge = choice.fleeing and choice.edge ~= nil },
-                    choice.fleeing, stressed, beh, notes)
+                    choice.fleeing, stressed, beh, debug)
             else
-                choice = self:choose(ship, info, behaviour, stressed, beh, notes)
+                choice = self:choose(ship, info, behaviour, stressed, beh, notes, debug)
             end
         else
             choice.move = shared.move
-            table.insert(notes, 'flies in formation: ' .. shared.move)
+            table.insert(notes, "flies its formation's maneuver")
+            table.insert(debug, 'formation maneuver: ' .. shared.move)
         end
         plan.shared = shared.move
     elseif ionised and not formation then
         -- ionized, it doesn't select a maneuver (p20), but it still selects its target, for its actions
         if behaviour ~= 'flee' then
-            choice = self:choose(ship, info, behaviour, stressed, beh, notes)
+            choice = self:choose(ship, info, behaviour, stressed, beh, notes, debug)
         else
             choice = {}
         end
         choice.move = C.ION_MOVE
         table.insert(notes, 'ionized: flies the ion maneuver')
     else
-        choice = self:choose(ship, info, behaviour, stressed, beh, notes)
+        choice = self:choose(ship, info, behaviour, stressed, beh, notes, debug)
         if formation then
             F.recordChoice(self.state.formations, formation, self.state.round, {
                 move = choice.move,
                 target = choice.target and world.info(choice.target).id or nil,
-                point = choice.point, edge = choice.edge, fleeing = choice.fleeing,
+                point = choice.point, edge = choice.edge, fleeing = choice.fleeing, goal = choice.goal,
             })
             plan.shared = choice.move
             if ionised then
-                table.insert(notes, string.format('ionized: its formation flies %s, it flies the ion maneuver', choice.move))
+                table.insert(notes, 'ionized: flies the ion maneuver')
                 choice.move = C.ION_MOVE
             end
         end
     end
-    plan.target, plan.point, plan.fleeing = choice.target, choice.point, choice.fleeing
+    plan.target, plan.point, plan.fleeing, plan.goal = choice.target, choice.point, choice.fleeing, choice.goal
     plan.exitEdge = choice.fleeing and choice.edge or nil
     local move = choice.move
 

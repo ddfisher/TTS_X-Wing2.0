@@ -21,6 +21,7 @@ local FACE_B, FACE_T = 0, 180
 
 function T:setUp()
     TTS.reset()
+    TTS.echo = os.getenv("AI_ECHO") ~= nil -- AI_ECHO=1 prints the chat log
     local ok, G = pcall(TTS.loadGlobal, "Global")
     if not ok then
         lu.skip("Global.lua doesn't load offline yet: " .. tostring(G))
@@ -121,7 +122,7 @@ function T:test_activates_by_initiative_with_formations_escorts_and_fleeing()
     -- Initiative 1: the formation, lowest number first, both flying the leader's maneuver
     lu.assertEquals(self.moves, { 'Alpha 1:s4', 'Alpha 2:s4' })
     lu.assertEquals(self.actions, { 'Alpha 1:actions', 'Alpha 2:actions' })
-    lu.assertEquals(#TTS.messagesMatching('Rebels at Initiative 1 or less move now'), 1)
+    lu.assertEquals(#TTS.messagesMatching('Next: Rebels at Initiative 1 or less, then AI Initiative 2'), 1)
 
     self:activate()
     -- Initiative 2: the escort, at range 1 of its shuttle after moving, protects it instead of its own actions
@@ -170,7 +171,48 @@ function T:test_a_red_maneuver_gives_no_stress_but_skips_actions()
     self:activate()
     lu.assertEquals(self.moves, { 'Alpha 1:k4' })
     lu.assertEquals(self.actions, {})
-    lu.assertEquals(#TTS.messagesMatching('red maneuver: no stress'), 1)
+    lu.assertEquals(#TTS.messagesMatching('flew a red maneuver: action skipped'), 1)
+end
+
+function T:test_the_chat_names_the_target_in_its_own_colour()
+    local G = self.G
+    local tie = self:ship('Alpha 1', 'Blue', 0, 0, FACE_B, 1)
+    self:ship('X-Wing', 'Red', 0, -250, FACE_T, 3)
+    G.SetHotacAI({ ship = tie, config = { formation = 'Alpha', number = 1 } })
+    self:activate()
+    local lines = TTS.messagesMatching('^Alpha 1 %(')
+    lu.assertEquals(#lines, 1)
+    lu.assertEquals(lines[1].text, 'Alpha 1 (Attack AI, formation Alpha) targets [' .. G.AIModule.TARGET_HEX .. ']X-Wing[-]')
+    -- the table and roll stay out of the chat
+    lu.assertEquals(#TTS.messagesMatching('rolled'), 0)
+end
+
+function T:test_the_turn_marker_starts_the_ai_round()
+    local G = self.G
+    local tie = self:ship('Alpha 1', 'Blue', 0, 0, FACE_B, 1)
+    self:ship('X-Wing', 'Red', 0, -250, FACE_T, 3)
+    G.SetHotacAI({ ship = tie, config = {} })
+    local marker = TTS.newObject({ name = 'Turn Marker' })
+    local env = TTS.loadScript('Game.Mechanic.TurnMarker', marker)
+    env.onDrop() -- turn 1: the AI is already in round 1
+    lu.assertEquals(G.AIModule.state.round, 1)
+    self:activate()
+    lu.assertTrue(G.AIModule.state.activated[tie.getGUID()])
+    env.onDrop() -- turn 2
+    lu.assertEquals(G.AIModule.state.round, 2)
+    lu.assertNil(G.AIModule.state.activated[tie.getGUID()])
+    lu.assertEquals(#TTS.messagesMatching('AI round 2 begins'), 1)
+    -- the AI started round 3 itself: the marker catching up changes nothing
+    self:activate()
+    self:activate()
+    lu.assertEquals(G.AIModule.state.round, 3)
+    env.onDrop()
+    lu.assertEquals(G.AIModule.state.round, 3)
+    lu.assertTrue(G.AIModule.state.activated[tie.getGUID()])
+    -- a reset counter is a new game
+    env.reset()
+    env.onDrop()
+    lu.assertEquals(G.AIModule.state.round, 1)
 end
 
 function T:test_description_commands()

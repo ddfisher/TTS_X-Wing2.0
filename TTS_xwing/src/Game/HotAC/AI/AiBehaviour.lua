@@ -86,6 +86,19 @@ B.fleeEdge = function(config)
     return config and G.normalizeEdge(config.fleeEdge)
 end
 
+-- A short label for the chat as a ship activates: its behaviour, an escort's
+-- charge and its formation ("Attack AI, formation Alpha", "Escort AI for Shuttle")
+B.label = function(config, strikeTargets)
+    local b = B.behaviourOf(config, strikeTargets)
+    local out = b:sub(1, 1):upper() .. b:sub(2) .. ' AI'
+    if b == 'escort' then
+        local objs = B.objectives(config, strikeTargets)
+        if #objs > 0 then out = out .. ' for ' .. table.concat(objs, ', ') end
+    end
+    if config and config.formation then out = out .. ', formation ' .. tostring(config.formation) end
+    return out
+end
+
 -- A one-line summary for the chat
 B.describe = function(config, strikeTargets)
     local b = B.behaviourOf(config, strikeTargets)

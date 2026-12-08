@@ -7,6 +7,8 @@ function onDrop()
         message = message .. " Should you still be playing?"
     end
     printToAll(message, Color.Red)
+    -- the HotAC AI starts this round too
+    Global.call('AITurnMarkerRound', { turn = turnCount })
 end
 
 function reset()
