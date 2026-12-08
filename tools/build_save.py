@@ -248,12 +248,23 @@ def main():
     ap.add_argument("--repo", default=REPO, help="checkout to take the Lua/XML from (default: this one)")
     ap.add_argument("--base", default=DEFAULT_BASE, help="base save JSON (default: %(default)s)")
     ap.add_argument("--out", help="output save path (default: build/XWing_<branch>.json in the repo)")
+    ap.add_argument("--drop", action="append", default=[], metavar="GUID",
+                    help="leave out the top-level object with this GUID (repeatable)")
     ap.add_argument("--name", help="SaveName shown in TTS (default: base name + current git branch)")
     args = ap.parse_args()
     set_repo(args.repo)
 
     with open(args.base, encoding="utf-8-sig") as f:
         save = json.load(f)
+
+    if args.drop:
+        drop = set(args.drop)
+        kept = [o for o in save.get("ObjectStates", []) if o.get("GUID") not in drop]
+        missing = sorted(drop - {o.get("GUID") for o in save.get("ObjectStates", [])})
+        save["ObjectStates"] = kept
+        if missing:
+            print("  WARNING: no top-level object with GUID " + ", ".join(missing))
+        print("  dropped %d object(s)" % (len(drop) - len(missing)))
 
     b = Bundler()
     xml_warn = set()
