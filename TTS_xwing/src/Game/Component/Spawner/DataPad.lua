@@ -466,10 +466,17 @@ function hotacImportStart()
     self.clearButtons()
     self.clearInputs()
     hotacList = nil
-    self.createButton({ click_function = 'DummyFFG', function_owner = self, label = 'Paste HotAC pilot', position = { 0, 0.45, -0.3 }, width = 2400, height = 520, font_size = 240, scale = { 0.25, 0.25, 0.25 } })
+    self.createButton({ click_function = 'hotacPasteHint', function_owner = self, label = 'Paste HotAC pilot', tooltip = HOTAC_PASTE_HINT, position = { 0, 0.45, -0.3 }, width = 2400, height = 520, font_size = 240, scale = { 0.25, 0.25, 0.25 } })
     self.createInput({ input_function = 'hotacImportAction', function_owner = self, label = 'Paste the TTS export here and press Enter', position = { 0, 0.45, 0.2 }, width = 1000, height = 500, font_size = 50, scale = { 0.5, 0.5, 0.5 } })
     self.createButton({ click_function = 'hotacImportClick', function_owner = self, label = 'Spawn Pilot', position = { 0, 0.45, 0.6 }, width = 1800, height = 520, font_size = 240, scale = { 0.15, 0.15, 0.15 } })
     self.createButton({ click_function = 'initiate', function_owner = self, label = 'Back', position = { -0.5, 0.45, 0.8 }, width = 1000, height = 300, font_size = 150, scale = { 0.21, 0.21, 0.21 } })
+end
+
+-- (scripts can't read the clipboard, so the heading button can only say where to paste)
+HOTAC_PASTE_HINT = 'Click the box below, paste the TTS export from the HotAC builder (Ctrl+V), then press Enter.'
+
+function hotacPasteHint(obj, playerColor)
+    printToColor(HOTAC_PASTE_HINT, playerColor, { 1, 0.8, 0.3 })
 end
 
 --HotAC Import input field: Enter spawns
