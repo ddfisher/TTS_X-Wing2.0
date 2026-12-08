@@ -308,6 +308,13 @@ function TestMissionSetup:test_chat_lines_are_wrapped()
     local env = table_({ 3 })
     local lines = env.MissionSetup.wrap("  one two three four five six seven\nabcdefghijklmnop", 12)
     lu.assertEquals({ "  one two", "three four", "five six", "seven", "abcdefghijkl", "mnop" }, lines)
+    -- no patterns: TTS's Lua (MoonSharp) fails a pattern over a long text with "pattern too complex"
+    local saved = { gmatch = string.gmatch, match = string.match, gsub = string.gsub }
+    local function refuse() error("a pattern in wrap") end
+    string.gmatch, string.match, string.gsub = refuse, refuse, refuse
+    local ok, err = pcall(env.MissionSetup.wrap, string.rep("A long briefing, ", 100) .. "\nand more.", 90)
+    string.gmatch, string.match, string.gsub = saved.gmatch, saved.match, saved.gsub
+    lu.assertTrue(ok, tostring(err))
 end
 
 function TestMissionSetup:test_an_ai_sheet_per_ship_type()

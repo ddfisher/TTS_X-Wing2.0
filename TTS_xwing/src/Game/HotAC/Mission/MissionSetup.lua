@@ -74,20 +74,38 @@ function MissionSetup.data()
     return data
 end
 
---- Splits text into lines of at most `width` characters, at spaces (and at its own line breaks).
+--- The pieces of text between `sep` (a plain string), in order.
+local function split(text, sep)
+    local out, from = {}, 1
+    while true do
+        local at = text:find(sep, from, true)
+        out[#out + 1] = text:sub(from, (at or 0) - 1)
+        if not at then return out end
+        from = at + #sep
+    end
+end
+
+--- Splits text into lines of at most `width` characters, at spaces (and at its own line breaks). It uses
+--- no patterns: TTS's Lua gives up on a pattern run over a long text ("pattern too complex").
 function MissionSetup.wrap(text, width)
     local lines = {}
-    for para in (tostring(text) .. "\n"):gmatch("(.-)\n") do
+    for _, para in ipairs(split(tostring(text), "\n")) do
         -- a paragraph keeps its indent
-        local line = para:match("^%s*")
-        for word in para:gmatch("%S+") do
-            if line:match("^%s*$") then
-                line = line .. word
-            elseif #line + 1 + #word <= width then
-                line = line .. " " .. word
-            else
-                lines[#lines + 1] = line
-                line = word
+        local indent = 0
+        while para:sub(indent + 1, indent + 1) == " " do indent = indent + 1 end
+        local line = para:sub(1, indent)
+        local bare = true
+        for _, word in ipairs(split(para:sub(indent + 1), " ")) do
+            if word ~= "" then
+                if bare then
+                    line = line .. word
+                    bare = false
+                elseif #line + 1 + #word <= width then
+                    line = line .. " " .. word
+                else
+                    lines[#lines + 1] = line
+                    line = word
+                end
             end
         end
         -- a word longer than a line is cut
@@ -148,8 +166,11 @@ local function guarded(what, fn, ...)
             local where = trace and trace("", 2) or ""
             -- the first few lines say where
             local lines = {}
-            for line in tostring(where):gmatch("[^\n]+") do
-                if #lines < 4 and not line:find("traceback") then lines[#lines + 1] = line:gsub("^%s+", "") end
+            for _, line in ipairs(split(tostring(where), "\n")) do
+                local at = 1
+                while line:sub(at, at) == " " or line:sub(at, at) == "\t" do at = at + 1 end
+                line = line:sub(at)
+                if #lines < 4 and line ~= "" and not line:find("traceback", 1, true) then lines[#lines + 1] = line end
             end
             return tostring(err) .. (#lines > 0 and (" [" .. table.concat(lines, " < ") .. "]") or "")
         end) }
