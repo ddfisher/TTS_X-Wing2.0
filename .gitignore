@@ -25,3 +25,4 @@ vscode-tts
 .saves
 
 build/
+__pycache__/
