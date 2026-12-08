@@ -90,7 +90,7 @@ function TestMissionDraws:test_needle_in_a_haystack()
                 -- the Phantom squad comes next round
                 lu.assertEquals({ squad = "Phantom", round = 5 }, res.arrive)
                 lu.assertStrContains(texts(res), "the Escape Pod!")
-                lu.assertStrContains(texts(res), "Phantom arrives in round 5.")
+                lu.assertStrContains(texts(res), "Phantom arrives next round (round 5).")
             end
         end
         -- scanned once
@@ -183,7 +183,7 @@ function TestMissionDraws:test_secure_the_holonet()
             spy = name
             lu.assertEquals(name .. " (spy's channel)", res.rename)
             lu.assertEquals({ squad = "Inspection", round = 5 }, res.arrive)
-            lu.assertStrContains(texts(res), "Inspection arrives in round 5.")
+            lu.assertStrContains(texts(res), "Inspection arrives next round (round 5).")
             break
         end
         lu.assertStrContains(texts(res), name .. " disabled: channel ")
@@ -259,6 +259,14 @@ function TestMissionDraws:test_defector()
     -- once she's found, the rest can't be scanned
     for _, name in ipairs(ships) do lu.assertEquals({}, MissionDraws.actions(plan, name, "ship")) end
     lu.assertStrContains(MissionDraws.status(plan), "is with you")
+    -- her destruction now fails the mission
+    lu.assertEquals({ "lost" }, ids(MissionDraws.actions(plan, "The Defector", "ship")))
+    lu.assertEquals("The Defector", MissionDraws.ships(plan)[5])
+    local res = MissionDraws.perform(plan, Data, "The Defector", "lost", ctx("ship"))
+    lu.assertStrContains(texts(res), "The mission fails.")
+    lu.assertTrue(plan.draws.dead)
+    lu.assertEquals({}, MissionDraws.actions(plan, "The Defector", "ship"))
+    lu.assertEquals("The Defector is dead.", MissionDraws.status(plan))
 end
 
 function TestMissionDraws:test_a_defender_destroyed_before_contact()

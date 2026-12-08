@@ -34,7 +34,7 @@ chat and carry out what it means:
 | Needle in a Haystack | a tracking token: **Scan** (a Rebel ship at range 1) | 12 puts down the Escape Pod, and the Phantom squad is due next round; 11 the Container |
 | Cloak and Dagger | a tracking token: **Scan** | once 10, 11 and 12 are all out, the R&D Station's five emplacements go down there; 1-3 (with 4-6 players) a Docking Port: a Turbolaser and a TIE Phantom, brought in at once |
 | Secure the Holonet Receiver | a Satellite Relay or Sensor Array: **Channel disabled** / **Channel destroyed**; on the spy's channel, **Slicer Techs scan** (the Slicer Techs at range 1) | a 12 for a disabled channel marks the spy's (the Inspection squad is due next round); the Slicer Techs draw until the 12 secures it |
-| Defector | a Prototype TIE Defender: **Scan** / **Destroyed unscanned** | 1 is the Defector: she stops being an AI ship (unlocked, the clicking player's), and the other Prototypes strike at her |
+| Defector | a Prototype TIE Defender: **Scan** / **Destroyed unscanned** | 1 is the Defector: she stops being an AI ship (unlocked, the clicking player's), and the other Prototypes strike at her; her own **Destroyed** item then fails the mission |
 
 A holonet channel that has been drawn for is greyed out if it isn't the spy's, and the spy's is
 tinted and highlighted gold (green once secured); a destroyed one goes dark.

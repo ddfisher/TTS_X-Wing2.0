@@ -547,7 +547,7 @@ function TestMissionSetup:test_scanning_the_tracking_tokens()
     echo()
     -- the Phantom squad comes next round
     lu.assertEquals(2, MissionPlan.squad(plan, "Phantom").arrival)
-    lu.assertEquals(1, #TTS.messagesMatching("^Phantom arrives in round 2%.$"))
+    lu.assertEquals(1, #TTS.messagesMatching("^Phantom arrives next round %(round 2%)%.$"))
     for _, m in ipairs(TTS.messages) do lu.assertTrue(#m.text <= 94, m.text) end
 end
 
@@ -656,7 +656,7 @@ function TestMissionSetup:test_the_defector_joins_the_rebels()
         beside(rebel, ship)
         env.HotacMission_ShipAction({ ship = ship, action = items[1].id, color = "Red" })
         TTS.settle()
-        lu.assertEquals({}, env.HotacMission_ShipMenu({ ship = ship }))
+        if not plan.draws.defector then lu.assertEquals({}, env.HotacMission_ShipMenu({ ship = ship })) end
         if plan.draws.defector then
             defector = ship
             break
@@ -668,6 +668,7 @@ function TestMissionSetup:test_the_defector_joins_the_rebels()
     lu.assertFalse(defector.getVar("isAi"))
     lu.assertFalse(defector.getLock())
     lu.assertEquals("Red", defector.getVar("owningPlayer"))
+    lu.assertEquals({ { id = "lost", label = "Destroyed" } }, env.HotacMission_ShipMenu({ ship = defector }))
     lu.assertEquals(1, #TTS.messagesMatching("^Rebel 1 scans Prototype %d: 1, the Defector! %+1 XP%.$"))
     for _, name in ipairs(plan.draws.prototypes) do
         local ship = shipsNamed(name)[1]

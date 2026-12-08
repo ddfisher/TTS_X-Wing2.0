@@ -84,7 +84,7 @@ local function arriveNext(plan, res, ctx, name)
     if squad == nil or (plan.deployed or {})[name] then return end
     local round = (ctx.round or 0) + 1
     res.arrive = { squad = name, round = round }
-    res.say[#res.say + 1] = { name .. " arrives in round " .. round .. ".", "imperial" }
+    res.say[#res.say + 1] = { name .. " arrives next round (round " .. round .. ").", "imperial" }
 end
 
 --- The heading (clockwise from north) from a point to the nearest Rebel ship; south if there's none.
@@ -241,12 +241,12 @@ RULES["holonet"] = {
                 c.disabled = "spy"
                 d.identified = key
                 res.rename = key .. " (spy's channel)"
-                res.say[#res.say + 1] = { key .. " disabled: 12, the spy's channel! +1 XP.", "title" }
+                res.say[#res.say + 1] = { key .. " disabled: 12, the spy's channel! +1 XP to its disabler.", "title" }
                 arriveNext(plan, res, ctx, "Inspection")
             else
                 c.disabled = n or 0
                 res.rename = key .. " (channel " .. tostring(n or "-") .. ")"
-                res.say[#res.say + 1] = { key .. " disabled: channel " .. tostring(n or "-") .. ". +1 XP.", "title" }
+                res.say[#res.say + 1] = { key .. " disabled: channel " .. tostring(n or "-") .. ". +1 XP to its disabler.", "title" }
             end
         elseif action == "destroy" then
             c.destroyed = true
@@ -299,6 +299,9 @@ RULES["holonet"] = {
 
 -- Defector (p34)
 
+-- what the Defector's ship is called once she has joined the Rebels
+local DEFECTOR = "The Defector"
+
 RULES["defector"] = {
     setUp = function(plan)
         local d = plan.draws
@@ -313,7 +316,10 @@ RULES["defector"] = {
     end,
     actions = function(plan, key, kind)
         local d = plan.draws
-        if kind ~= "ship" or not has(d.prototypes, key) or d.numbers[key] ~= nil or d.defector or d.dead then return {} end
+        if kind ~= "ship" or d.dead then return {} end
+        -- once she's with the Rebels, her destruction fails the mission
+        if d.defector and key == DEFECTOR then return { { id = "lost", label = "Destroyed" } } end
+        if not has(d.prototypes, key) or d.numbers[key] ~= nil or d.defector then return {} end
         return {
             { id = "scan", label = "Scan", scanner = "rebel" },
             { id = "destroyed", label = "Destroyed unscanned" },
@@ -321,6 +327,11 @@ RULES["defector"] = {
     end,
     perform = function(plan, data, key, action, ctx, res)
         local d = plan.draws
+        if action == "lost" then
+            d.dead = true
+            res.say[#res.say + 1] = { "The Defector is destroyed. The mission fails.", "imperial" }
+            return
+        end
         local n = draw(plan, "defector") or 0
         d.numbers[key] = n
         if action == "destroyed" then
@@ -334,7 +345,7 @@ RULES["defector"] = {
         end
         if n == 1 then
             d.defector = key
-            res.defect = "The Defector"
+            res.defect = DEFECTOR
             res.strike = {}
             for _, name in ipairs(d.prototypes) do
                 if name ~= key then res.strike[#res.strike + 1] = name end
@@ -412,7 +423,11 @@ end
 
 --- The ships the mission's draws act on (the Defector's Prototypes), by name.
 function MissionDraws.ships(plan)
-    return plan and plan.draws and plan.draws.prototypes or {}
+    local list = plan and plan.draws and plan.draws.prototypes
+    if list == nil then return {} end
+    local out = copyList(list)
+    if plan.draws.defector then out[#out + 1] = DEFECTOR end
+    return out
 end
 
 return MissionDraws
