@@ -13,6 +13,12 @@ local XWING_WITH_ABILITIES = '{"name":"Red Five","faction":"rebelalliance","pilo
 local YWING = '{"name":"Red Five","faction":"rebelalliance","pilots":[' ..
     '{"id":"goldsquadronveteran","ship":"btla4ywing","upgrades":{"turret":["ioncannonturret"]}}],"version":"2.0.0"}'
 
+-- with the pilot's callsign and HotAC Initiative (the builder's XWS "vendor" data)
+local XWING_NAMED = '{"name":"Red Five","faction":"rebelalliance","pilots":[' ..
+    '{"id":"redsquadronveteran","ship":"t65xwing","upgrades":{"astromech":["r2astromech"]},' ..
+    '"vendor":{"hotac":{"name":"Red Five","initiative":5}}},' ..
+    '{"id":"lukeskywalker","ship":"t65xwing","upgrades":{}}],"version":"2.0.0"}'
+
 local DATAPAD_GUID = "a4dbbf"
 local ACCESSORIES_GUID = "53ad3d"
 local COMPOSITE_BASE_GUID = "8c3322"
@@ -161,6 +167,87 @@ function TestHotacImport:test_the_xws_spawner_still_spawns_every_ship()
     lu.assertEquals(0, #TTS.messagesMatching("Pilot cards only"))
 end
 
+function TestHotacImport:test_the_pilot_gets_their_callsign_and_initiative()
+    local pad = loadDataPad()
+    hotacImport(pad, XWING_NAMED)
+    local squad = spawnedSquads()[1]
+    local pilot = squad.Pilots[1]
+    lu.assertEquals("redsquadronveteran", pilot.id)
+    lu.assertEquals("Red Five", pilot.name)
+    lu.assertEquals("Red Five", pilot.Data.name)
+    lu.assertEquals(5, pilot.Data.initiative)
+    lu.assertNotNil(squad.Customization["Red Five"])
+    lu.assertStrContains(pilot.list, "Red Five - ")
+    -- the ability pilot's card is still that pilot's
+    lu.assertEquals("Luke Skywalker", squad.Pilots[2].name)
+    lu.assertEquals(5, squad.Pilots[2].Data.initiative)
+    lu.assertEquals(1, #TTS.messagesMatching("Red Five is Initiative 5 %(the Red Squadron Veteran card shows 3%)"))
+end
+
+function TestHotacImport:test_no_initiative_note_when_the_card_matches()
+    local pad = loadDataPad()
+    hotacImport(pad, (XWING_NAMED:gsub('"initiative":5', '"initiative":3')))
+    lu.assertEquals(3, spawnedSquads()[1].Pilots[1].Data.initiative)
+    lu.assertEquals(0, #TTS.messagesMatching("is Initiative"))
+end
+
+function TestHotacImport:test_the_xws_spawner_uses_the_callsign_and_initiative_too()
+    local pad = loadDataPad()
+    TTS.clickButton(pad, "^Spawn List$")
+    TTS.clickButton(pad, "^Legacy Points$")
+    TTS.clickButton(pad, "^XWS Spawner$")
+    TTS.typeInput(pad, 0, XWING_NAMED .. "\n", "Red", true)
+    local squad = spawnedSquads()[1]
+    lu.assertEquals("Red Five", squad.Pilots[1].name)
+    lu.assertEquals(5, squad.Pilots[1].Data.initiative)
+end
+
+function TestHotacImport:test_unusable_vendor_data_is_ignored()
+    local function vendor(json)
+        return '{"faction":"rebelalliance","pilots":[{"id":"redsquadronveteran","ship":"t65xwing","upgrades":{},' ..
+            '"vendor":' .. json .. '}],"version":"2.0.0"}'
+    end
+    for _, json in ipairs({
+        '{"hotac":{"name":"   ","initiative":9}}',
+        '{"hotac":{"name":5,"initiative":"high"}}',
+        '{"hotac":{"initiative":2.5}}',
+        '{"hotac":"Red Five"}',
+        '{"yasb":{"name":"Red Five","initiative":5}}',
+        '"hotac"',
+    }) do
+        TTS.reset()
+        local pad = loadDataPad()
+        hotacImport(pad, vendor(json))
+        local squad = spawnedSquads()[1]
+        lu.assertNotNil(squad, json)
+        lu.assertEquals("Red Squadron Veteran", squad.Pilots[1].name, json)
+        lu.assertEquals(3, squad.Pilots[1].Data.initiative, json)
+    end
+end
+
+function TestHotacImport:test_a_callsign_loses_chat_colour_brackets_quotes_and_stars()
+    local pad = loadDataPad()
+    hotacImport(pad, (XWING_NAMED:gsub('"name":"Red Five"', '"name":" [ff0000]\\"Red*\\" Five "')))
+    lu.assertEquals("ff0000Red Five", spawnedSquads()[1].Pilots[1].name)
+end
+
+function TestHotacImport:test_a_named_stand_in_gives_no_limited_bullet()
+    local pad = loadDataPad()
+    hotacImport(pad, (XWING_NAMED:gsub('"id":"redsquadronveteran"', '"id":"lukeskywalker"')))
+    local squad = spawnedSquads()[1]
+    lu.assertEquals("Red Five", squad.Pilots[1].name)
+    lu.assertNil(squad.Pilots[1].Data.limited)
+    -- the ability pilot's card keeps its own
+    lu.assertEquals(1, squad.Pilots[2].Data.limited)
+end
+
+function TestHotacImport:test_a_callsign_is_trimmed_and_kept_short()
+    local pad = loadDataPad()
+    local long = string.rep("x", 100)
+    hotacImport(pad, (XWING_NAMED:gsub('"name":"Red Five","initiative"', '"name":"  ' .. long .. '","initiative"')))
+    lu.assertEquals(string.rep("x", 58), spawnedSquads()[1].Pilots[1].name)
+end
+
 ------------------------------------------------------------------------------
 -- The spawner: what lands on the table for a card-only pilot
 ------------------------------------------------------------------------------
@@ -228,6 +315,23 @@ function TestHotacImport:test_card_only_pilots_spawn_no_ship_or_dial()
     lu.assertEquals(1, countNamed("Composite base"))
     lu.assertEquals(1, countNamed("Ship"))
     lu.assertEquals(1, countNamed("Unassigned Dial"))
+    lu.assertEquals(0, #TTS.messagesMatching("Spawner failed"))
+end
+
+function TestHotacImport:test_the_ship_and_card_go_by_the_callsign()
+    local squad = spawnFromHotacImport(XWING_NAMED)
+    local base
+    for _, obj in ipairs(TTS.spawned()) do
+        if obj.getName() == "Composite base" and getObjectFromGUID(obj.getGUID()) ~= nil then base = obj end
+    end
+    lu.assertNotNil(base)
+    lu.assertEquals("Red Five", base.getTable("UiData").name)
+    lu.assertEquals("init5", base.getTable("UiData").init)
+    lu.assertEquals(5, base.getTable("Data").initiative)
+    -- the pilot card, named for the ship
+    lu.assertEquals(1, countNamed("Red Five"))
+    lu.assertEquals(0, countNamed("Red Squadron Veteran"))
+    lu.assertEquals(1, countNamed("Luke Skywalker"))
     lu.assertEquals(0, #TTS.messagesMatching("Spawner failed"))
 end
 
