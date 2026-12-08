@@ -128,4 +128,18 @@ function TestDescriptionCommands:test_a_single_command_is_unchanged()
     lu.assertEquals("", ship.getDescription())
 end
 
+function TestDescriptionCommands:test_setup_marks_a_ship_set_up()
+    local env, ship = setUp()
+    local rebuilt = 0
+    ship.setLuaScript("function initContextMenu() end")
+    env.XW_cmd.MarkSetUp = (function(mark)
+        return function(obj) rebuilt = rebuilt + 1; return mark(obj) end
+    end)(env.XW_cmd.MarkSetUp)
+    ship.setDescription("setup")
+    lu.assertTrue(check(env, ship))
+    lu.assertTrue(ship.getVar("finished_setup"))
+    lu.assertEquals(1, rebuilt)
+    lu.assertEquals("", ship.getDescription())
+end
+
 return { TestDescriptionCommands = TestDescriptionCommands }

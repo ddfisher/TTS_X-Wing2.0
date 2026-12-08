@@ -285,10 +285,77 @@ function TestMissionText:test_squads_are_described_for_the_players()
     lu.assertEquals("Friendly territory, 10 turns", MissionPlan.territoryText(mission("local-trouble")))
 end
 
+-- Cloud edges (Needle in a Haystack): each goes with its flat side against a side of the board.
+local TestCloudEdges = {}
+
+--- Half a cloud: flat along y = 0 from -w to w, bulging to y = depth.
+local function halfCloud(w, depth)
+    local out = { { -w, 0 } }
+    for k = 1, 11 do
+        local a = math.pi * k / 12
+        out[#out + 1] = { -w * math.cos(a), depth * math.sin(a) }
+    end
+    out[#out + 1] = { w, 0 }
+    return out
+end
+
+--- Which side of the board the flat side of a placed half cloud lies against, or nil.
+local function sideAgainst(outline, pose)
+    local w = outline[1][1]
+    local ends = Geometry.placeShape({ { w, 0 }, { -w, 0 } }, pose)
+    local B = Geometry.BOARD
+    local near = function(v, at) return math.abs(v - at) < 0.5 end
+    if near(ends[1].y, 0) and near(ends[2].y, 0) then return "N" end
+    if near(ends[1].y, B) and near(ends[2].y, B) then return "S" end
+    if near(ends[1].x, 0) and near(ends[2].x, 0) then return "W" end
+    if near(ends[1].x, B) and near(ends[2].x, B) then return "E" end
+    return nil
+end
+
+function TestCloudEdges:test_cloud_edges_lie_flat_against_a_side()
+    local shapes = { asteroid = Data.shapes.asteroid, debris = Data.shapes.debris, gas = {} }
+    for i, g in ipairs(Data.shapes.gas) do shapes.gas[i] = { name = "Cloud " .. i, poly = g.poly } end
+    for i = 1, 4 do
+        shapes.gas[#shapes.gas + 1] = { name = "Cloud Edge " .. i, poly = halfCloud(60 + 15 * i, 50 + 5 * i), edge = true }
+    end
+    local sides = {}
+    for seed = 1, 12 do
+        local plan = MissionPlan.new(Data, "needle-haystack", { players = 3, rebelInit = 3, seed = seed })
+        local kinds = MissionPlan.obstacleKinds(plan, Data, shapes)
+        local placed = MissionPlan.layOutObstacles(plan, Data, kinds, shapes)
+        local edges = 0
+        for _, o in ipairs(placed) do
+            lu.assertTrue(Geometry.insideBoard(o.poly), "seed " .. seed .. " " .. o.name)
+            if kinds[o.index].edge then
+                edges = edges + 1
+                local side = sideAgainst(shapes.gas[o.shape].poly, o.pose)
+                lu.assertNotNil(side, "seed " .. seed .. " " .. o.name .. " isn't flat against a side")
+                sides[side] = true
+            end
+        end
+        for _, k in ipairs(kinds) do
+            if k.edge then lu.assertTrue(edges > 0) end
+        end
+        -- the rest still range 1 apart from the edges' clouds
+        for i = 1, #placed do
+            for j = i + 1, #placed do
+                lu.assertTrue(Geometry.closestPoints(placed[i].poly, placed[j].poly) >= Geometry.RANGE - 0.5,
+                    "seed " .. seed .. ": " .. placed[i].name .. " and " .. placed[j].name)
+            end
+        end
+    end
+    -- any side of the board
+    local n = 0
+    for _ in pairs(sides) do n = n + 1 end
+    lu.assertTrue(n >= 3)
+end
+
+
 return {
     TestMissionData = TestMissionData,
     TestMissionSquads = TestMissionSquads,
     TestMissionObstacles = TestMissionObstacles,
     TestMissionDeploy = TestMissionDeploy,
     TestMissionText = TestMissionText,
+    TestCloudEdges = TestCloudEdges,
 }

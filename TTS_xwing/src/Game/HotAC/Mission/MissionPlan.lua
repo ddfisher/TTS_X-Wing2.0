@@ -141,7 +141,7 @@ function MissionPlan.obstacleKinds(plan, data, shapes)
     local function add(kind, n)
         for _ = 1, n or 0 do
             local i = kind ~= "mine" and draw(kind) or nil
-            out[#out + 1] = { kind = kind, shape = i, name = i and shapes[kind][i].name or nil }
+            out[#out + 1] = { kind = kind, shape = i, name = i and shapes[kind][i].name or nil, edge = i and shapes[kind][i].edge or nil }
         end
     end
     add("gas", o.gas)
@@ -185,6 +185,7 @@ function MissionPlan.layOutObstacles(plan, data, kinds, shapes, outlines, yield)
             outline = outline or MissionPlan.outlineOf(k, shapes),
             turnable = k.kind ~= "mine",
             radius = (k.kind == "mine" and not outline) and MINEFIELD_RADIUS or nil,
+            edge = k.edge,
         }
     end
     local rng = rngOf(plan)

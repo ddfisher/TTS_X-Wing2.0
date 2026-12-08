@@ -433,9 +433,21 @@ XW_cmd.Process = function(obj, cmd)
         if obj.getVar('SetInitiative') then
             obj.call('SetInitiative', { init = cmd:sub(5, -1) })
         end
+    elseif type == 'setupShip' then
+        XW_cmd.MarkSetUp(obj)
     end
     obj.setDescription('')
     return true
+end
+
+-- "setup": marks a ship as set up, as placing its dial does, for a ship that has no dial (an AI ship). Its
+-- right-click menu then has the in-game items, and the AI ones if it's an AI ship.
+XW_cmd.AddCommand('setup', 'setupShip')
+XW_cmd.MarkSetUp = function(ship)
+    ship.setVar('finished_setup', true)
+    if ship.getVar('initContextMenu') then
+        ship.call('initContextMenu')
+    end
 end
 
 -- Is object not processing some commands right now?

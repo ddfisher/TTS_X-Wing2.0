@@ -40,7 +40,7 @@ MissionSetup.CLOUD_LOAD_TIMEOUT = 60 * 10
 --- Where squads are spawned (and allies' pilot cards and dials stay): the Empire's in rows north of the board, allies'
 --- south of it. x runs from `x` to `maxX`; a new row starts `rowStep` further out.
 MissionSetup.STAGING = {
-    imperial = { x = -44, maxX = 34, z = 54, rowStep = 12, rotY = 180 },
+    imperial = { x = 2, maxX = 34, z = 54, rowStep = 12, rotY = 180 },
     ally = { x = -12, maxX = 6, z = -34, rowStep = -6, rotY = 0 },
 }
 --- Where clouds are put down to measure, just north of the board
@@ -54,9 +54,10 @@ MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 9, rotY = 180, scale = 3 }
 --- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page: the PDF
 --- (by its URL), where it's put out, and its page index for a printed page number (the PDF's first page is p1)
 MissionSetup.MISSION_PACK = {
-    url = "1803150157866930788",
+    url = "1018321498139708353",
     tag = "HotacMissionPack",
-    at = { x = 66, y = 1.5, z = 42 },
+    -- above the row of AI sheets (left of where squads are spawned)
+    at = { x = -27, y = 1.5, z = 50 },
     rotY = 180,
     pageIndex = function(page) return page - 1 end,
 }
@@ -418,7 +419,12 @@ local function nextStaging(side, count)
     local s = MissionSetup.STAGING[side]
     local at = state.staging[side] or { x = s.x, z = s.z }
     local width = count * 3 + 1.5
-    if at.x + width > s.maxX and at.x > s.x then at = { x = s.x, z = at.z + s.rowStep } end
+    if at.x + width > s.maxX and at.x > s.x then
+        -- the next row, back to the first after the last (what's left there is small: tokens)
+        local z = at.z + s.rowStep
+        if math.abs(z - s.z) >= math.abs(s.rowStep) * (s.rows or 2) then z = s.z end
+        at = { x = s.x, z = z }
+    end
     state.staging[side] = { x = at.x + width, z = at.z }
     return at
 end
@@ -710,7 +716,8 @@ local function obstacleShapes(d)
     local hotac = hotacContents()
     for _, name in ipairs(Pieces.CLOUDS) do
         local pd = pieceData(hotac, name)
-        if pd then clouds[#clouds + 1] = { name = name, data = pd } end
+        -- a cloud edge goes with its flat side against a side of the board
+        if pd then clouds[#clouds + 1] = { name = name, data = pd, edge = name:find("Edge", 1, true) ~= nil } end
     end
     if #clouds == 0 then
         local core = obstaclesBagContents()
@@ -873,18 +880,8 @@ local function placePieces(plan, d, obstacles)
             say("HOTAC: no X-Wing pilot for the allied " .. tostring(p.ship) .. " " .. tostring(p.name) .. ".", COLOR.warn)
         end
     end
-    local ships = spawnShips(specs, "rebelalliance", "ally")
-    for _, p in ipairs(allies) do
-        if ships[p.name] then
-            say(string.format("%s (%s) is yours to fly%s.", p.name, p.ship,
-                p.placedByPlayers and "; set it up where the mission says (it's at the usual spot)" or ""), COLOR.ally)
-        end
-    end
+    spawnShips(specs, "rebelalliance", "ally")
     return pieces
-end
-
-local function edgesText(list)
-    return table.concat(list, ", ")
 end
 
 local function announce(plan, d, how)
@@ -892,12 +889,7 @@ local function announce(plan, d, how)
     say(string.format("HOTAC Mission: %s (Mission Pack p%d, %s)", m.name, m.page, m.arc or ""), COLOR.title)
     say(string.format("%s. %d player%s, Rebel Initiative %d%s.", MissionPlan.territoryText(m), plan.players,
         plan.players == 1 and "" or "s", plan.rebelInit, how ~= "" and (" (" .. how .. ")") or ""), COLOR.title)
-    if m.setupHint then say("Setup: " .. m.setupHint, COLOR.ally) end
-    if m.escapeEdges and #m.escapeEdges > 0 then say("Rebels may leave by the " .. edgesText(m.escapeEdges) .. " edge" .. (#m.escapeEdges == 1 and "" or "s") .. ".", COLOR.ally) end
-    for _, o in ipairs(m.objectives or {}) do
-        say(o.label .. ": " .. o.text, COLOR.ally)
-    end
-    for _, r in ipairs(m.specialRules or {}) do say("Special rule: " .. r) end
+    -- the setup, objectives and special rules are read in the Mission Pack
 end
 
 --- "Reinforcements arrive at rounds 2, 4, 8." for the squads still to come (nil if none are).
@@ -981,7 +973,6 @@ function MissionSetup.setUp(missionId)
     missionId = missionId or state.choice.mission or d.missions[1].id
     return run("setting up the mission", function()
         if state.plan ~= nil then
-            say("HOTAC: clearing the last mission first.")
             clearTable()
             waitFrames(2)
         end

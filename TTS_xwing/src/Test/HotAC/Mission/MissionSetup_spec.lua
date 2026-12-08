@@ -177,6 +177,13 @@ function TestMissionSetup:test_set_up_puts_the_mission_on_the_table()
     lu.assertTrue(missionObjects("AI sheet: TIE/ln Fighter")[1].getLock())
     -- short chat lines
     for _, m in ipairs(TTS.messages) do lu.assertTrue(#m.text <= 94, m.text) end
+    -- no grey or blue setup text (the setup is read in the Mission Pack)
+    for _, m in ipairs(TTS.messages) do
+        local c = m.color
+        lu.assertNotNil(c, m.text)
+        lu.assertFalse(c[1] == c[2] and c[2] == c[3], "grey: " .. m.text)
+        lu.assertFalse(c[3] > c[1], "blue: " .. m.text)
+    end
     lu.assertEquals(1, #TTS.messagesMatching("^HOTAC Mission: Needle in a Haystack"))
     lu.assertEquals(1, #TTS.messagesMatching("^Reinforcements arrive at rounds 5, 8, and when the special rules say%.$"))
     -- no briefing (it's in the Mission Pack), which isn't on this table

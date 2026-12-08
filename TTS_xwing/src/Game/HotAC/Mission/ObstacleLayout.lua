@@ -33,8 +33,37 @@ local function moved(p, dx, dy)
         at = { x = p.at.x + dx, y = p.at.y + dy },
         region = p.region,
         r = p.r,
+        side = p.side,
     }
 end
+
+--- The flat side of an edge piece's hull (its longest edge): the outward normal { x, y } and how far
+--- along it the side lies from the piece's centre.
+local function flatSide(hull)
+    local mid = centroid(hull)
+    local bestL, nx, ny = -1, 0, 1
+    for i = 1, #hull do
+        local a, b = hull[i], hull[i % #hull + 1]
+        local ex, ey = b.x - a.x, b.y - a.y
+        local l = len(ex, ey)
+        if l > bestL then
+            bestL = l
+            nx, ny = ey / l, -ex / l
+            if (a.x - mid.x) * nx + (a.y - mid.y) * ny < 0 then nx, ny = -nx, -ny end
+        end
+    end
+    local d = -math.huge
+    for _, q in ipairs(hull) do d = math.max(d, q.x * nx + q.y * ny) end
+    return { x = nx, y = ny, d = d }
+end
+
+-- The board's sides: the outward normal, and the side's place along it.
+local SIDES = {
+    { x = 0, y = -1, at = function() return 0 end },
+    { x = 0, y = 1, at = function(B) return B end },
+    { x = -1, y = 0, at = function() return 0 end },
+    { x = 1, y = 0, at = function(B) return B end },
+}
 
 --- How far apart two outlines are, and which way the second lies from the first (a unit vector).
 local function apart(a, b)
@@ -82,7 +111,8 @@ local function between(a, b)
 end
 
 --- Lays out `items` (each { outline = { {x, y}, ... } about its centre at heading 0, turnable = bool,
---- radius = the radius if it's a circle })
+--- radius = the radius if it's a circle, edge = true for a cloud edge, put down with its flat side
+--- against a side of the board })
 --- by a mission's obstacle rules. Returns, for each item, { pose = { x, y, h }, poly } or false if it
 --- found no place.
 ---   rules.area     the rectangle {x, y, w, h} the pieces' centres are dropped in
@@ -103,7 +133,12 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
     local fixedList = {}
     for _, poly in ipairs(fixed or {}) do fixedList[#fixedList + 1] = { poly = poly, box = boxOf(poly) } end
     local hulls = {}
-    for i, item in ipairs(items) do hulls[i] = Geometry.convexHull(item.outline) end
+    local flats = {}
+    for i, item in ipairs(items) do
+        hulls[i] = Geometry.convexHull(item.outline)
+        if item.edge then flats[i] = flatSide(hulls[i]) end
+    end
+    local B = Geometry.BOARD
     local work = 0
     local function tick(n)
         work = work + n
@@ -115,23 +150,56 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
 
     local function allowed(p)
         if not Geometry.insideBoard(p.poly) then return false end
-        if p.region then
+        if p.side then
+            -- against its side of the board, wherever the mission's area is
+        elseif p.region then
             for _, q in ipairs(p.poly) do
                 if not Geometry.pointInPolygon(q, p.region) then return false end
             end
         elseif p.at.x < area.x - 0.01 or p.at.x > area.x + area.w + 0.01 or p.at.y < area.y - 0.01 or p.at.y > area.y + area.h + 0.01 then
             return false
         end
-        if edge > 0 and Geometry.edgeDistance(p.poly) < edge - 0.01 then return false end
+        if edge > 0 and not p.side and Geometry.edgeDistance(p.poly) < edge - 0.01 then return false end
         for _, a in ipairs(avoid) do
             if Geometry.polyTouchesArea(p.poly, a.area) or Geometry.overlaps(p.poly, a.poly) then return false end
         end
         return true
     end
 
+    --- A random place along a side of the board for edge piece i, its flat side flush against it.
+    local function dropOnEdge(i)
+        local f = flats[i]
+        local sd = SIDES[rng:int(1, 4)]
+        local h = math.deg(math.atan2(sd.y, sd.x) - math.atan2(f.y, f.x)) % 360
+        local turned = Geometry.placeShape(hulls[i], { x = 0, y = 0, h = h })
+        -- across the side, from one end of the board to the other
+        local tx, ty = -sd.y, sd.x
+        local lo, hi = math.huge, -math.huge
+        for _, q in ipairs(turned) do
+            local t = q.x * tx + q.y * ty
+            lo, hi = math.min(lo, t), math.max(hi, t)
+        end
+        local tMin, tMax = 0, B
+        if tx + ty < 0 then tMin, tMax = -B, 0 end
+        local side = {
+            nx = sd.x, ny = sd.y, tx = tx, ty = ty,
+            -- just inside the edge
+            n = sd.at(B) - f.d - 0.005,
+            lo = tMin - lo, hi = tMax - hi,
+        }
+        if side.hi < side.lo then return nil end
+        local t = side.lo + rng:next() * (side.hi - side.lo)
+        local cx, cy = sd.x * side.n + tx * t, sd.y * side.n + ty * t
+        local pose = { x = cx, y = cy, h = h }
+        local p = { index = i, pose = pose, poly = Geometry.placeShape(hulls[i], pose), at = { x = cx, y = cy }, side = side }
+        if allowed(p) then return p end
+        return nil
+    end
+
     --- A random place for piece i (or nil if it fell where it can't go).
     local function drop(i)
         tick(2 * #hulls[i])
+        if flats[i] then return dropOnEdge(i) end
         local cx, cy, region = nil, nil, nil
         if regions and #regions > 0 then
             -- shared out in turn, so each gets as many (Imperial Entanglements: "x6/area")
@@ -157,7 +225,14 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
             local d, dx, dy = apart(a.poly, q.poly)
             if d <= 0 then q = moved(q, dx * 5, dy * 5) end
         end
-        if q.region then
+        if q.side then
+            -- an edge piece only slides along its side
+            local sd = q.side
+            local x, y = q.pose.x, q.pose.y
+            local t = math.min(math.max(x * sd.tx + y * sd.ty, sd.lo), sd.hi)
+            local wx, wy = sd.nx * sd.n + sd.tx * t, sd.ny * sd.n + sd.ty * t
+            return moved(q, wx - x, wy - y)
+        elseif q.region then
             local r = q.region
             local mid = centroid(r)
             for i = 1, #r do
@@ -177,7 +252,6 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
             local ty = math.min(math.max(q.at.y, area.y), area.y + area.h)
             q = moved(q, tx - q.at.x, ty - q.at.y)
         end
-        local B = Geometry.BOARD
         local b = boxOf(q.poly)
         local dx = math.max(0, edge - b.x0) - math.max(0, b.x1 - (B - edge))
         local dy = math.max(0, edge - b.y0) - math.max(0, b.y1 - (B - edge))
