@@ -5,6 +5,7 @@ require("TTS_Lib.Util.String")
 local Vect       = require("TTS_Lib.Vector.Vector")
 local ObjType    = require("TTS_Lib.ObjType.ObjType")
 local BagHandler = require("Game.Component.Spawner.BagHandler")
+local ObstaclesBag = require("Game.HotAC.ObstaclesBag")
 
 ObjType.AddType('dialBag', function(obj) return (obj.tag == 'Infinite') end)
 
@@ -22,12 +23,46 @@ Layout.AddLayout(require("Layouts.Epic-HotAC"))
 
 self.setPosition({ 0, 3, 0 })
 
+-- The layout the table switches to the first time this save is loaded
+-- (3: HotAC). After that it stays on whichever layout the players chose.
+Layout.DEFAULT_INDEX = 3
+-- HotAC and Epic HotAC
+Layout.HOTAC_INDEXES = { [3] = true, [4] = true }
+
 state = {
     active = true,
     index = 1,
     tempObjs = {},
-    requiredObjectGuids = {}
+    requiredObjectGuids = {},
+    defaultLayoutApplied = false,
 }
+
+-- Layout elements that aren't part of the save: a layout that places one spawns
+-- it if it isn't on the table, and the other layouts hide it like any element.
+-- find() returns the object on the table or nil; spawn(placement) creates it.
+Layout.optionalElements = {
+    ['HOTAC Obstacles'] = { find = ObstaclesBag.find, spawn = ObstaclesBag.spawn },
+}
+
+-- Re-find the optional elements (players may have deleted them) and spawn the
+-- ones `lay` places that are missing. Returns the names of the ones spawned,
+-- which are already in place.
+Layout.RefreshOptionalElements = function(lay)
+    local spawned = {}
+    if Layout.elements == nil then
+        return spawned
+    end
+    for name, element in pairs(Layout.optionalElements) do
+        local obj = element.find()
+        local placement = lay and lay.elements[name]
+        if obj == nil and placement ~= nil then
+            obj = element.spawn(placement)
+            spawned[name] = true
+        end
+        Layout.elements[name] = obj
+    end
+    return spawned
+end
 
 Layout.AddTempObj = function(obj)
     state.tempObjs[obj.getGUID()] = true
@@ -332,13 +367,16 @@ function Layout.Switch(newIndex)
     --table.print(Layout.layouts)
     local lay = Layout.layouts[newIndex]
     --print('Switch to ' .. lay.name)
+    local justSpawned = Layout.RefreshOptionalElements(lay)
     local tabRef = Layout.GetTableRef()
     local cust = tabRef.getCustomObject()
     cust.image = lay.tableImage
     tabRef.setCustomObject(cust)
     tabRef.reload()
     for name, el in pairs(Layout.elements) do
-        if lay.elements[name] then
+        if justSpawned[name] then
+            -- spawned in place
+        elseif lay.elements[name] then
             el.highlightOn({ 0, 0, 1 }, 2)
             Layout.Put(el, lay.elements[name])
         else
@@ -441,8 +479,14 @@ function onLoad(saveState)
     state.index = load.index or state.index
     state.tempObjs = load.tempObjs or state.tempObjs
     state.requiredObjectGuids = load.requiredObjectGuids or state.requiredObjectGuids or {}
+    state.defaultLayoutApplied = load.defaultLayoutApplied == true
     Layout.FillElements()
     Layout.RegisterRequiredRoles()
+    if Layout.elements then
+        for name, element in pairs(Layout.optionalElements) do
+            Layout.elements[name] = element.find()
+        end
+    end
     Layout.CreateControls(state.index)
     local sPos = self.getPosition()
     self.setPosition({ sPos[1], 0, sPos[3] })
@@ -454,9 +498,33 @@ function onLoad(saveState)
         destroyObject(layoutElement)
     end
 
+    -- Once the rest of the table has loaded: the first time, switch to the default
+    -- layout; after that, put back any optional element the layout is missing.
+    Wait.time(Layout.SetUpAfterLoad, 1)
+
     --addContextMenuItem("Standard setup", function() Layout.Switch(1) end, false)
     --addContextMenuItem("Epic setup", function() Layout.Switch(2) end, false)
     --addContextMenuItem("HotAC setup", function() Layout.Switch(3) end, false)
+end
+
+Layout.SetUpAfterLoad = function()
+    if not state.active then
+        return
+    end
+    if not state.defaultLayoutApplied then
+        state.defaultLayoutApplied = true
+        local bothHotAC = Layout.HOTAC_INDEXES[state.index] and Layout.HOTAC_INDEXES[Layout.DEFAULT_INDEX]
+        if state.index ~= Layout.DEFAULT_INDEX and not bothHotAC then
+            Layout.Switch(Layout.DEFAULT_INDEX)
+            return
+        end
+        SaveState()
+    end
+    local lay = Layout.layouts[state.index]
+    local spawned = Layout.RefreshOptionalElements(lay)
+    if next(spawned) ~= nil then
+        self.setTable("elements", Layout.elements)
+    end
 end
 
 function onSave()
