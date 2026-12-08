@@ -33,6 +33,9 @@ return { TestThing = TestThing }
 
 Each test starts with an empty simulated table (`TTS.reset()` runs before it).
 
+This copy of LuaUnit is set to put the expected value first:
+`lu.assertEquals(expected, actual)`, so failures read the right way round.
+
 ## What's simulated
 
 `Test/Offline/TTS.lua` stands in for the TTS API: `Vector`, `Color`, `JSON`,

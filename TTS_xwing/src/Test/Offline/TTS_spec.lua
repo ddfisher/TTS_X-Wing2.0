@@ -7,7 +7,7 @@ local TestOfflineTTS = {}
 function TestOfflineTTS:test_json_round_trip()
     local value = { name = "Bag", list = { 1, 2.5, "x" }, nested = { ok = true }, empty = {} }
     local decoded = JSON.decode(JSON.encode(value))
-    lu.assertEquals(decoded, value)
+    lu.assertEquals(value, decoded)
 end
 
 function TestOfflineTTS:test_json_decode_of_empty_string_is_nil()
@@ -15,15 +15,15 @@ function TestOfflineTTS:test_json_decode_of_empty_string_is_nil()
 end
 
 function TestOfflineTTS:test_json_decodes_unicode_escapes()
-    lu.assertEquals(JSON.decode('"\\u201cHi\\u201d"'), "“Hi”")
+    lu.assertEquals("“Hi”", JSON.decode('"\\u201cHi\\u201d"'))
 end
 
 function TestOfflineTTS:test_vector_indexes_by_axis_and_number()
     local v = Vector(1, 2, 3)
-    lu.assertEquals(v.x, 1)
-    lu.assertEquals(v[3], 3)
+    lu.assertEquals(1, v.x)
+    lu.assertEquals(3, v[3])
     local sum = v + Vector(1, 1, 1)
-    lu.assertEquals({ sum.x, sum.y, sum.z }, { 2, 3, 4 })
+    lu.assertEquals({ 2, 3, 4 }, { sum.x, sum.y, sum.z })
 end
 
 function TestOfflineTTS:test_wait_frames_and_condition()
@@ -32,12 +32,12 @@ function TestOfflineTTS:test_wait_frames_and_condition()
     local ready = false
     Wait.condition(function() table.insert(log, "condition") end, function() return ready end)
     TTS.step(2)
-    lu.assertEquals(log, {})
+    lu.assertEquals({}, log)
     TTS.step(1)
-    lu.assertEquals(log, { "frames" })
+    lu.assertEquals({ "frames" }, log)
     ready = true
     TTS.step(1)
-    lu.assertEquals(log, { "frames", "condition" })
+    lu.assertEquals({ "frames", "condition" }, log)
 end
 
 function TestOfflineTTS:test_wait_time_uses_the_frame_clock()
@@ -60,12 +60,12 @@ function TestOfflineTTS:test_spawn_object_json_with_contents()
     lu.assertTrue(bag.spawning)
     TTS.settle()
     lu.assertFalse(bag.spawning)
-    lu.assertEquals(bag.getName(), "Things")
-    lu.assertEquals(getObjectsWithTag("Stuff"), { bag })
-    lu.assertEquals(bag.getObjects()[1].name, "Rock")
+    lu.assertEquals("Things", bag.getName())
+    lu.assertEquals({ bag }, getObjectsWithTag("Stuff"))
+    lu.assertEquals("Rock", bag.getObjects()[1].name)
     local rock = bag.takeObject({ guid = "aaaaaa", position = { 0, 5, 0 } })
-    lu.assertEquals(rock.getName(), "Rock")
-    lu.assertEquals(#bag.getObjects(), 0)
+    lu.assertEquals("Rock", rock.getName())
+    lu.assertEquals(0, #bag.getObjects())
 end
 
 function TestOfflineTTS:test_object_scripts_have_their_own_globals()
@@ -75,10 +75,10 @@ function TestOfflineTTS:test_object_scripts_have_their_own_globals()
     local envB = TTS.newEnv(b)
     load("counter = 1", "a", "t", envA)()
     load("counter = 2", "b", "t", envB)()
-    lu.assertEquals(envA.counter, 1)
-    lu.assertEquals(envB.counter, 2)
+    lu.assertEquals(1, envA.counter)
+    lu.assertEquals(2, envB.counter)
     lu.assertNil(rawget(_G, "counter"))
-    lu.assertEquals(envA.self, a)
+    lu.assertEquals(a, envA.self)
 end
 
 function TestOfflineTTS:test_case_insensitive_require()

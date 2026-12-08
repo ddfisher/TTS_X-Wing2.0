@@ -385,7 +385,11 @@ function TTS.newObject(props)
         lua_script = props.lua_script or "",
         state_id = props.state_id or 1,
         destroyed = false,
+        is_face_down = false,
+        max_typed_number = -1,
+        context_menu = {},
     }
+    obj.UI = TTS.newUI()
     for _, t in ipairs(props.tags or {}) do obj.tags[t] = true end
     for _, child in ipairs(props.contents or (props.data and props.data.ContainedObjects) or {}) do
         table.insert(obj.contents, child)
@@ -406,12 +410,9 @@ Object.__index = function(handle, key)
     if key == "guid" or key == "name" or key == "type" or key == "tag" or key == "interactable"
         or key == "tooltip" or key == "spawning" or key == "resting" or key == "script_state"
         or key == "held_by_color" or key == "drag_selectable" or key == "hide_when_face_down"
-        or key == "is_face_down" or key == "use_gravity" or key == "use_snap_points" then
+        or key == "is_face_down" or key == "use_gravity" or key == "use_snap_points"
+        or key == "max_typed_number" or key == "UI" or key == "value" then
         return obj[key]
-    end
-    if obj.script and key ~= "script" then
-        -- object script globals are reachable as obj.someVar in TTS only via getVar; keep strict
-        return nil
     end
     return nil
 end
@@ -462,7 +463,7 @@ end
 function O.getTable(o, k) return o.tables[k] end
 function O.setTable(o, k, v) o.tables[k] = v; return true end
 function O.getVar(o, k)
-    if o.script then return o.script[k] end
+    if o.script then return rawget(o.script, k) end
     return o.vars[k]
 end
 function O.setVar(o, k, v)
@@ -470,7 +471,7 @@ function O.setVar(o, k, v)
     return true
 end
 function O.call(o, fn, params)
-    local f = o.script and o.script[fn] or o.vars[fn]
+    local f = o.script and rawget(o.script, fn) or o.vars[fn]
     if type(f) ~= "function" then
         error("call: object " .. o.guid .. " has no function '" .. tostring(fn) .. "'", 2)
     end
@@ -488,12 +489,36 @@ function O.setCustomObject(o, c)
 end
 function O.reload(o) return o.handle end
 function O.getLuaScript(o) return o.lua_script end
-function O.setLuaScript(o, s) o.lua_script = s; return true end
+function O.setLuaScript(o, s)
+    o.lua_script = s
+    o.script = nil
+    if s ~= nil and s ~= "" then
+        -- TTS reloads the object with the new script: run it, then its onLoad
+        local env = TTS.newEnv(o.handle)
+        local chunk, err = load(s, "=" .. (o.name ~= "" and o.name or o.guid) .. " script", "t", env)
+        if chunk == nil then error(err, 2) end
+        o.script = env
+        chunk()
+        if type(rawget(env, "onLoad")) == "function" then
+            TTS.Wait.frames(function()
+                if not o.destroyed then env.onLoad(o.script_state) end
+            end, 1)
+        end
+    end
+    return true
+end
 function O.addAttachment(o, other)
     table.insert(o.attachments, other)
     return true
 end
 function O.getAttachments(o) return o.attachments end
+function O.removeAttachment(o, index) return table.remove(o.attachments, index + 1) end
+function O.getChildren() return {} end
+function O.addContextMenuItem(o, label, fn, keepOpen)
+    table.insert(o.context_menu, { label = label, fn = fn, keep_open = keepOpen })
+    return true
+end
+function O.clearContextMenu(o) o.context_menu = {}; return true end
 function O.getBounds(o)
     return { center = o.position:copy(), size = o.scale:copy(), offset = vec(0, 0, 0) }
 end
@@ -688,6 +713,9 @@ function TTS.spawnFromData(data, params)
         if k ~= "ContainedObjects" then o.data[k] = v end
     end
     table.insert(world.spawned, handle)
+    if data.LuaScript ~= nil and data.LuaScript ~= "" then
+        O.setLuaScript(o, data.LuaScript)
+    end
     finishSpawn(handle, params.callback_function)
     return handle
 end
@@ -811,7 +839,10 @@ end
 
 local function globalObject()
     local g = {}
-    function g.getVar(k) return world.globalEnv and world.globalEnv[k] or world.globalVars[k] end
+    function g.getVar(k)
+        if world.globalEnv then return rawget(world.globalEnv, k) end
+        return world.globalVars[k]
+    end
     function g.setVar(k, v)
         if world.globalEnv then world.globalEnv[k] = v else world.globalVars[k] = v end
         return true
@@ -831,10 +862,40 @@ local function globalObject()
     return g
 end
 
+--- An XML UI (Global's UI or an object's): keeps the XML and attributes set on it
+function TTS.newUI()
+    local ui = { xml = "", xmlTable = {}, attributes = {}, values = {} }
+    local function attrs(id)
+        ui.attributes[id] = ui.attributes[id] or {}
+        return ui.attributes[id]
+    end
+    ui.setAttribute = function(id, name, value) attrs(id)[name] = value; return true end
+    ui.getAttribute = function(id, name) return attrs(id)[name] end
+    ui.setAttributes = function(id, values)
+        for k, v in pairs(values) do attrs(id)[k] = v end
+        return true
+    end
+    ui.getAttributes = function(id) return attrs(id) end
+    ui.setXml = function(xml) ui.xml = xml; return true end
+    ui.getXml = function() return ui.xml end
+    ui.setXmlTable = function(t) ui.xmlTable = t; return true end
+    ui.getXmlTable = function() return ui.xmlTable end
+    ui.show = function(id) attrs(id).active = true; return true end
+    ui.hide = function(id) attrs(id).active = false; return true end
+    ui.setValue = function(id, v) ui.values[id] = v; return true end
+    ui.getValue = function(id) return ui.values[id] end
+    ui.setCustomAssets = function() return true end
+    ui.getCustomAssets = function() return {} end
+    ui.loading = false
+    return ui
+end
+
 --- The TTS globals, bound to the current world. Copied into each script environment.
 function TTS.api()
     local api = {}
     api.JSON = JSON
+    -- MoonSharp's own json module
+    api.json = { parse = JSON.decode, serialize = JSON.encode }
     api.Vector = Vector
     api.vector = function(x, y, z) return vec(x, y, z) end
     api.Color = Color
@@ -899,7 +960,7 @@ function TTS.api()
     end
     api.startLuaCoroutine = function(owner, fnName)
         local env = (owner == world.global) and world.globalEnv or rawget(owner, "__state").script
-        local fn = env and env[fnName]
+        local fn = env and rawget(env, fnName)
         if type(fn) ~= "function" then error("startLuaCoroutine: no function " .. tostring(fnName), 2) end
         table.insert(world.coroutines, coroutine.create(fn))
         return true
@@ -933,19 +994,7 @@ function TTS.api()
             return req
         end,
     }
-    api.UI = {
-        setAttribute = function() return true end,
-        getAttribute = function() return nil end,
-        setAttributes = function() return true end,
-        setXml = function() return true end,
-        getXml = function() return "" end,
-        setXmlTable = function() return true end,
-        getXmlTable = function() return {} end,
-        show = function() return true end,
-        hide = function() return true end,
-        setValue = function() return true end,
-        getValue = function() return nil end,
-    }
+    api.UI = world.globalUI
     api.Turns = { enable = false, turn_color = "White" }
     api.Time = { time = function() return world.frame / TTS.FPS end }
     api.os = os
@@ -976,6 +1025,8 @@ function TTS.reset()
         destroyListeners = {},
     }
     world.global = globalObject()
+    world.globalUI = TTS.newUI()
+    world.global.UI = world.globalUI
     -- default: report every Surface object as hit
     world.physicsCast = function(_)
         local hits = {}
@@ -1060,7 +1111,7 @@ function TTS.clickButton(obj, label, playerColor, altClick)
         if b.index == label or (type(label) == "string" and tostring(b.label):find(label)) then
             local owner = b.function_owner or obj
             local env = (owner == world.global) and world.globalEnv or rawget(owner, "__state").script
-            local fn = env and env[b.click_function]
+            local fn = env and rawget(env, b.click_function)
             if type(fn) ~= "function" then
                 error("button '" .. tostring(b.label) .. "' calls missing function " .. tostring(b.click_function), 2)
             end
@@ -1080,7 +1131,7 @@ function TTS.typeInput(obj, index, value, playerColor, stillEditing)
     input.value = value
     local owner = input.function_owner or obj
     local env = (owner == world.global) and world.globalEnv or rawget(owner, "__state").script
-    return env[input.input_function](obj, playerColor or "White", value, stillEditing == true)
+    return rawget(env, input.input_function)(obj, playerColor or "White", value, stillEditing == true)
 end
 
 TTS.reset()
