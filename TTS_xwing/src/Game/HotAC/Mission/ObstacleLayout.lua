@@ -37,12 +37,14 @@ local function moved(p, dx, dy)
     }
 end
 
---- The flat side of an edge piece's hull (its longest edge): the outward normal { x, y } and how far
---- along it the side lies from the piece's centre.
-local function flatSide(hull)
+--- The flat side of an edge piece's hull: the outward normal { x, y } and how far along it the side
+--- lies from the piece's centre. The normal is the one `given` (a measured piece's, or the engine's
+--- heading for it), else its hull's longest side's.
+local function flatSide(hull, given)
     local mid = centroid(hull)
     local bestL, nx, ny = -1, 0, 1
-    for i = 1, #hull do
+    if given then nx, ny, bestL = given.x, given.y, math.huge end
+    for i = 1, given and 0 or #hull do
         local a, b = hull[i], hull[i % #hull + 1]
         local ex, ey = b.x - a.x, b.y - a.y
         local l = len(ex, ey)
@@ -57,13 +59,31 @@ local function flatSide(hull)
     return { x = nx, y = ny, d = d }
 end
 
--- The board's sides: the outward normal, and the side's place along it.
+-- The board's sides by the heading facing out of each: the outward normal, and the side's place along it.
 local SIDES = {
-    { x = 0, y = -1, at = function() return 0 end },
-    { x = 0, y = 1, at = function(B) return B end },
-    { x = -1, y = 0, at = function() return 0 end },
-    { x = 1, y = 0, at = function(B) return B end },
+    [0] = { x = 0, y = -1, at = function() return 0 end },
+    [90] = { x = 1, y = 0, at = function(B) return B end },
+    [180] = { x = 0, y = 1, at = function(B) return B end },
+    [270] = { x = -1, y = 0, at = function() return 0 end },
 }
+
+--- The board edges a rectangle runs along, as the heading facing out of each (the engine's edgesAlong).
+function ObstacleLayout.edgesAlong(r)
+    local B = Geometry.BOARD
+    local out = {}
+    if r.y <= 1 then out[#out + 1] = 0 end
+    if r.x + r.w >= B - 1 then out[#out + 1] = 90 end
+    if r.y + r.h >= B - 1 then out[#out + 1] = 180 end
+    if r.x <= 1 then out[#out + 1] = 270 end
+    return out
+end
+
+--- The edges a mission's edge pieces can go against: those its obstacle area runs along (none if it
+--- shares them out among regions).
+function ObstacleLayout.edgesFor(rules)
+    if rules.polys and #rules.polys > 0 then return {} end
+    return ObstacleLayout.edgesAlong(rules.area)
+end
 
 --- How far apart two outlines are, and which way the second lies from the first (a unit vector).
 local function apart(a, b)
@@ -111,8 +131,9 @@ local function between(a, b)
 end
 
 --- Lays out `items` (each { outline = { {x, y}, ... } about its centre at heading 0, turnable = bool,
---- radius = the radius if it's a circle, edge = true for a cloud edge, put down with its flat side
---- against a side of the board })
+--- radius = the radius if it's a circle, edge = set for a cloud edge, put down with its flat side
+--- against a board edge the area runs along: the heading its flat side faces, or true to find it (the
+--- outline's `flat` normal, else its longest side), inset = how far in from the board's edge, mm })
 --- by a mission's obstacle rules. Returns, for each item, { pose = { x, y, h }, poly } or false if it
 --- found no place.
 ---   rules.area     the rectangle {x, y, w, h} the pieces' centres are dropped in
@@ -136,8 +157,17 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
     local flats = {}
     for i, item in ipairs(items) do
         hulls[i] = Geometry.convexHull(item.outline)
-        if item.edge then flats[i] = flatSide(hulls[i]) end
+        if item.edge then
+            local given = item.outline.flat
+            if not given and type(item.edge) == "number" then
+                local e = math.rad(item.edge)
+                given = { x = math.sin(e), y = -math.cos(e) }
+            end
+            flats[i] = flatSide(hulls[i], given)
+            flats[i].inset = item.inset or 0
+        end
     end
+    local edges = ObstacleLayout.edgesFor(rules)
     local B = Geometry.BOARD
     local work = 0
     local function tick(n)
@@ -169,7 +199,8 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
     --- A random place along a side of the board for edge piece i, its flat side flush against it.
     local function dropOnEdge(i)
         local f = flats[i]
-        local sd = SIDES[rng:int(1, 4)]
+        if #edges == 0 then return nil end
+        local sd = SIDES[edges[math.floor(rng:next() * #edges) + 1]]
         local h = math.deg(math.atan2(sd.y, sd.x) - math.atan2(f.y, f.x)) % 360
         local turned = Geometry.placeShape(hulls[i], { x = 0, y = 0, h = h })
         -- across the side, from one end of the board to the other
@@ -184,8 +215,8 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
         local side = {
             nx = sd.x, ny = sd.y, tx = tx, ty = ty,
             -- just inside the edge
-            n = sd.at(B) - f.d - 0.005,
-            lo = tMin - lo, hi = tMax - hi,
+            n = sd.at(B) - f.inset - f.d - 0.005,
+            lo = tMin + f.inset - lo, hi = tMax - f.inset - hi,
         }
         if side.hi < side.lo then return nil end
         local t = side.lo + rng:next() * (side.hi - side.lo)
@@ -291,12 +322,12 @@ function ObstacleLayout.layOut(rules, items, fixed, rng, yield)
         return best
     end
 
-    -- the biggest first, as the hardest to fit
+    -- the biggest first, as the hardest to fit (pieces for a board edge before them)
     local order = {}
     local size = {}
     for i = 1, #items do
         local b = boxOf(hulls[i])
-        size[i] = (b.x1 - b.x0) * (b.y1 - b.y0)
+        size[i] = (b.x1 - b.x0) * (b.y1 - b.y0) + (flats[i] and 1e9 or 0)
         order[i] = i
     end
     table.sort(order, function(a, b)

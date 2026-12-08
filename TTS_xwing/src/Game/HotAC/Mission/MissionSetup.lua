@@ -51,11 +51,15 @@ MissionSetup.AI_SHEETS_BAG_GUID = "0c4ffb"
 MissionSetup.AI_SHEETS_BAG_NAME = "Imperial AI Sheets"
 MissionSetup.AI_SHEET_URL = "https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/Items/aisheets/"
 MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 9, rotY = 180, scale = 3 }
---- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page: the PDF
---- (by its URL), where it's put out, and its page index for a printed page number (the PDF's first page is p1)
+--- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page, with a
+--- second copy to its right at the next page (a mission takes two): the PDF (by its URL), where it's
+--- put out, and its page index for a printed page number (the PDF's first page is p1)
 MissionSetup.MISSION_PACK = {
     url = "1018321498139708353",
     tag = "HotacMissionPack",
+    nextTag = "HotacMissionPackNext",
+    -- between the two copies, units
+    gap = 0.5,
     -- above the row of AI sheets (left of where squads are spawned)
     at = { x = -27, y = 1.5, z = 50 },
     rotY = 180,
@@ -374,7 +378,10 @@ end
 
 --- How far a measured piece reaches from its pivot, as an outline in mm (engine frame, at
 --- rotation 0): rays cast down across it. Nil if none of them hit it.
-local function measureOutline(obj)
+--- For a cloud edge (`flat`), the outline also carries `flat`, its flat side's outward normal: the
+--- side of its bounds whose outermost row of cells is fullest (the models' flat sides lie along an
+--- axis), found to a fraction of a millimetre so the side can go flush against the board's edge.
+local function measureOutline(obj, flat)
     local b = obj.getBounds()
     local size, centre = b.size, b.center
     if size.x <= 0 or size.z <= 0 then return nil end
@@ -383,35 +390,101 @@ local function measureOutline(obj)
     local x0, z0 = centre.x - size.x / 2 + sx / 2, centre.z - size.z / 2 + sz / 2
     local guid = obj.getGUID()
     local pos = obj.getPosition()
-    local pts = {}
+    local function hitsAt(px, pz)
+        local hits = Physics.cast({
+            origin = { px, centre.y + size.y + 5, pz },
+            direction = { 0, -1, 0 },
+            type = 1,
+            max_distance = size.y + 10,
+            debug = false,
+        }) or {}
+        for _, hit in ipairs(hits) do
+            if hit.hit_object ~= nil and hit.hit_object.getGUID() == guid then return true end
+        end
+        return false
+    end
+    local hit = {}
+    local any = false
     for i = 0, N - 1 do
+        hit[i] = {}
         for j = 0, N - 1 do
-            local px, pz = x0 + i * sx, z0 + j * sz
-            local hits = Physics.cast({
-                origin = { px, centre.y + size.y + 5, pz },
-                direction = { 0, -1, 0 },
-                type = 1,
-                max_distance = size.y + 10,
-                debug = false,
-            }) or {}
-            for _, hit in ipairs(hits) do
-                if hit.hit_object ~= nil and hit.hit_object.getGUID() == guid then
-                    -- the whole cell the ray stands for, so the outline holds the piece
-                    for _, c in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
-                        local wx, wz = px + c[1] * sx / 2, pz + c[2] * sz / 2
-                        pts[#pts + 1] = { x = (wx - pos.x) / Board.MM, y = -(wz - pos.z) / Board.MM }
+            hit[i][j] = hitsAt(x0 + i * sx, z0 + j * sz)
+            any = any or hit[i][j]
+        end
+        coroutine.yield()
+    end
+    if not any then return nil end
+
+    -- the flat side: { nx, nz } outward in the world, and the world coordinate it lies at along that
+    local side = nil
+    if flat then
+        local best = -1
+        -- each side of the bounds: its outermost row of cells with a hit in it, and how full it is
+        for _, f in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
+            for k = 0, N - 1 do
+                local cells = {}
+                for m = 0, N - 1 do
+                    local i, j = nil, nil
+                    if f[1] ~= 0 then
+                        i, j = (f[1] < 0) and k or (N - 1 - k), m
+                    else
+                        i, j = m, (f[2] < 0) and k or (N - 1 - k)
                     end
+                    if hit[i][j] then cells[#cells + 1] = { i = i, j = j } end
+                end
+                if #cells > 0 then
+                    if #cells > best then best, side = #cells, { nx = f[1], nz = f[2], cells = cells } end
                     break
                 end
             end
         end
-        coroutine.yield()
+        -- how far out the side reaches, from a few of those cells: the furthest found
+        local step = side.nx ~= 0 and sx or sz
+        local far = -math.huge
+        local cells = side.cells
+        for _, c in ipairs({ cells[math.max(1, math.floor(#cells / 4))], cells[math.ceil(#cells / 2)], cells[math.max(1, math.ceil(3 * #cells / 4))] }) do
+            local cx, cz = x0 + c.i * sx, z0 + c.j * sz
+            local lo, hi = 0, step
+            for _ = 1, 14 do
+                local mid = (lo + hi) / 2
+                if hitsAt(cx + side.nx * mid, cz + side.nz * mid) then lo = mid else hi = mid end
+            end
+            far = math.max(far, (cx * side.nx + cz * side.nz) + lo)
+        end
+        side.at = far
+        side.row = {}
+        for _, c in ipairs(cells) do side.row[c.i .. "," .. c.j] = true end
+    end
+
+    local pts = {}
+    for i = 0, N - 1 do
+        for j = 0, N - 1 do
+            if hit[i][j] then
+                local px, pz = x0 + i * sx, z0 + j * sz
+                -- the whole cell the ray stands for, so the outline holds the piece
+                for _, c in ipairs({ { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } }) do
+                    local wx, wz = px + c[1] * sx / 2, pz + c[2] * sz / 2
+                    if side then
+                        -- the flat side exactly where it was found
+                        local along = wx * side.nx + wz * side.nz
+                        local outer = side.row[i .. "," .. j] and (c[1] * side.nx + c[2] * side.nz) > 0
+                        if along > side.at or outer then
+                            wx, wz = wx + side.nx * (side.at - along), wz + side.nz * (side.at - along)
+                        end
+                    end
+                    pts[#pts + 1] = { x = (wx - pos.x) / Board.MM, y = -(wz - pos.z) / Board.MM }
+                end
+            end
+        end
     end
     if #pts < 3 then return nil end
     local out = {}
     for i, p in ipairs(Geometry.convexHull(pts)) do out[i] = { p.x, p.y } end
+    -- engine frame: x east, y south
+    if side then out.flat = { x = side.nx, y = -side.nz } end
     return out
 end
+MissionSetup.measureOutline = measureOutline
 
 -- Spawning ships
 
@@ -717,7 +790,10 @@ local function obstacleShapes(d)
     for _, name in ipairs(Pieces.CLOUDS) do
         local pd = pieceData(hotac, name)
         -- a cloud edge goes with its flat side against a side of the board
-        if pd then clouds[#clouds + 1] = { name = name, data = pd, edge = name:find("Edge", 1, true) ~= nil } end
+        -- (its flat side is found when it's measured, and goes against the mat's edge, a little in from
+        -- the engine's board's)
+        local edge = name:find("Edge", 1, true) ~= nil
+        if pd then clouds[#clouds + 1] = { name = name, data = pd, edge = edge or nil, inset = edge and Board.MAT_INSET or nil } end
     end
     if #clouds == 0 then
         local core = obstaclesBagContents()
@@ -726,9 +802,18 @@ local function obstacleShapes(d)
             if pd then clouds[#clouds + 1] = { name = name, data = pd } end
         end
     end
-    for i, c in ipairs(clouds) do
-        -- until it's measured, the engine's cloud of the same number stands in for it
-        c.poly = d.shapes.gas[(i - 1) % #d.shapes.gas + 1].poly
+    -- until it's measured, one of the engine's clouds stands in for it: a cloud edge by one cut for an
+    -- edge (and the heading its flat side faces), the rest by the others
+    local engine = { [true] = {}, [false] = {} }
+    for _, g in ipairs(d.shapes.gas) do table.insert(engine[g.edge ~= nil], g) end
+    local used = { [true] = 0, [false] = 0 }
+    for _, c in ipairs(clouds) do
+        local isEdge = c.edge ~= nil
+        local list = #engine[isEdge] > 0 and engine[isEdge] or d.shapes.gas
+        used[isEdge] = used[isEdge] + 1
+        local g = list[(used[isEdge] - 1) % #list + 1]
+        c.poly = g.poly
+        if isEdge and g.edge ~= nil then c.edge = g.edge end
     end
     return { asteroid = d.shapes.asteroid, debris = d.shapes.debris, gas = clouds }
 end
@@ -767,7 +852,7 @@ local function placeObstacles(plan, d)
         for i, obj in pairs(cloudObjs) do
             obj.setPosition({ at.x, at.y, at.z })
             waitFrames(1)
-            outlines[i] = measureOutline(obj)
+            outlines[i] = measureOutline(obj, kinds[i].edge)
             if outlines[i] == nil then
                 say("HOTAC: couldn't measure " .. obj.getName() .. "; laying it out as the printed cloud.", COLOR.warn)
             end
@@ -942,22 +1027,42 @@ local function missionPackData()
     return nil
 end
 
---- Opens the HOTAC Mission Pack at a mission's page: the one out on the table, else a copy taken out of
---- its bag. Returns false if there's none to be found.
+--- Opens the HOTAC Mission Pack at a mission's page, and a second copy to its right at the next page:
+--- the ones out on the table, else copies taken out of its bag. Returns false if there's none to be found.
 function MissionSetup.openMissionPack(page)
     local pack = MissionSetup.MISSION_PACK
-    local obj = getObjectsWithTag(pack.tag)[1]
-    if obj == nil then
+    local function loaded(obj) return obj.isDestroyed() or not (obj.spawning or obj.loading_custom) end
+    local first = getObjectsWithTag(pack.tag)[1]
+    if first == nil then
         local d = missionPackData()
         if d == nil then return false end
-        obj = spawnObjectData({ data = d, position = { pack.at.x, pack.at.y, pack.at.z }, rotation = { 0, pack.rotY, 0 } })
+        first = spawnObjectData({ data = d, position = { pack.at.x, pack.at.y, pack.at.z }, rotation = { 0, pack.rotY, 0 } })
     end
-    obj.addTag(pack.tag)
+    first.addTag(pack.tag)
+    local second = getObjectsWithTag(pack.nextTag)[1]
+    local placeSecond = false
+    if second == nil then
+        local d = missionPackData() or first.getData()
+        local at = first.getPosition()
+        second = spawnObjectData({ data = d, position = { at.x + 10, at.y, at.z }, rotation = first.getRotation() })
+        second.removeTag(pack.tag)
+        second.addTag(pack.nextTag)
+        placeSecond = true
+    end
     local index = pack.pageIndex(page)
-    -- once the PDF has loaded
+    -- once the PDFs have loaded
     Wait.condition(function()
-        if not obj.isDestroyed() then obj.Book.setPage(index) end
-    end, function() return obj.isDestroyed() or not (obj.spawning or obj.loading_custom) end, 30)
+        if not first.isDestroyed() then first.Book.setPage(index) end
+    end, function() return loaded(first) end, 30)
+    Wait.condition(function()
+        if second.isDestroyed() then return end
+        second.Book.setPage(index + 1)
+        if placeSecond and not first.isDestroyed() then
+            -- just to the right of the first, as it's read from the Rebels' side
+            local at, width = first.getPosition(), first.getBounds().size.x
+            second.setPosition({ at.x + width + pack.gap, at.y, at.z })
+        end
+    end, function() return loaded(first) and loaded(second) end, 30)
     return true
 end
 

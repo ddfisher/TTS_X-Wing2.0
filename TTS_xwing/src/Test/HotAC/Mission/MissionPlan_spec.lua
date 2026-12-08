@@ -350,6 +350,72 @@ function TestCloudEdges:test_cloud_edges_lie_flat_against_a_side()
     lu.assertTrue(n >= 3)
 end
 
+--- The engine's clouds cut for an edge go with their straight side (the heading it faces) against an
+--- edge the area runs along: Needle in a Haystack's runs along the north, east and west edges.
+function TestCloudEdges:test_the_engines_edge_clouds_go_against_the_areas_edges()
+    local B = Geometry.BOARD
+    local seen = {}
+    for seed = 1, 10 do
+        local _, kinds, placed = laidOut("needle-haystack", 2, seed)
+        for _, o in ipairs(placed) do
+            local shape = Data.shapes.gas[o.shape]
+            if o.kind == "gas" and shape.edge then
+                lu.assertEquals(shape.edge, kinds[o.index].edge)
+                -- at least two corners (the straight side's ends) on one edge
+                local on = { N = 0, E = 0, S = 0, W = 0 }
+                for _, q in ipairs(o.poly) do
+                    if q.y < 0.5 then on.N = on.N + 1 end
+                    if q.x > B - 0.5 then on.E = on.E + 1 end
+                    if q.y > B - 0.5 then on.S = on.S + 1 end
+                    if q.x < 0.5 then on.W = on.W + 1 end
+                end
+                local side = nil
+                for k, n in pairs(on) do if n >= 2 then side = k end end
+                lu.assertNotNil(side, "seed " .. seed .. " " .. o.name)
+                lu.assertNotEquals("S", side)
+                -- the straight side faces out of that edge
+                local out = (o.pose.h + shape.edge) % 360
+                lu.assertAlmostEquals(({ N = 0, E = 90, S = 180, W = 270 })[side], out, 0.01)
+                seen[side] = true
+            end
+        end
+    end
+    lu.assertTrue(seen.N and seen.E and seen.W)
+end
+
+--- A measured edge piece gives its flat side, which needn't be its longest, and the mat's edge is a little in.
+function TestCloudEdges:test_the_measured_flat_side_goes_against_the_mat_edge()
+    local ObstacleLayout = require("Game.HotAC.Mission.ObstacleLayout")
+    local B = Geometry.BOARD
+    -- flat along x = -50; the side from (-50, 50) to (100, 80) is longer
+    local outline = { { -50, -50 }, { -50, 50 }, { 100, 80 }, { 60, -40 }, flat = { x = -1, y = 0 } }
+    local inset = 2.15
+    local Random = require("Game.HotAC.Mission.Random")
+    local sides = {}
+    local rng = Random.new(7)
+    for seed = 1, 20 do
+        local placed = ObstacleLayout.layOut({ area = { x = 0, y = 0, w = B, h = B } },
+            { { outline = outline, turnable = true, edge = true, inset = inset } }, {}, rng)
+        local p = placed[1]
+        lu.assertNotEquals(false, p)
+        local ends = Geometry.placeShape({ { -50, -50 }, { -50, 50 } }, p.pose)
+        local function near(v, at) return math.abs(v - at) < 0.05 end
+        local side = (near(ends[1].y, inset) and near(ends[2].y, inset) and "N")
+            or (near(ends[1].y, B - inset) and near(ends[2].y, B - inset) and "S")
+            or (near(ends[1].x, inset) and near(ends[2].x, inset) and "W")
+            or (near(ends[1].x, B - inset) and near(ends[2].x, B - inset) and "E")
+        lu.assertTrue(side ~= false and side ~= nil, "seed " .. seed)
+        sides[side] = true
+        -- the whole piece on the mat
+        for _, q in ipairs(p.poly) do
+            lu.assertTrue(q.x >= inset - 0.05 and q.x <= B - inset + 0.05 and q.y >= inset - 0.05 and q.y <= B - inset + 0.05)
+        end
+    end
+    local n = 0
+    for _ in pairs(sides) do n = n + 1 end
+    lu.assertTrue(n >= 3)
+end
+
 
 return {
     TestMissionData = TestMissionData,

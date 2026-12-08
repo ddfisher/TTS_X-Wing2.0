@@ -373,6 +373,30 @@ function TestMissionSetup:test_a_failure_says_where()
     lu.assertFalse(env.MissionSetup.state().busy)
 end
 
+--- A cloud edge's flat side is found exactly, even where its bounds are loose about it.
+function TestMissionSetup:test_a_cloud_edges_flat_side_is_measured_exactly()
+    local env = table_({ 3 })
+    local piece = TTS.newObject({ name = "Cloud Edge 1", position = { 10, 1, 10 }, scale = { 8, 0.2, 8 } })
+    -- a disc of radius 3, cut flat 1 unit east of its pivot
+    TTS.world.physicsCast = function(params)
+        local dx, dz = params.origin[1] - 10, params.origin[3] - 10
+        if dx <= 1 and dx * dx + dz * dz <= 9 then return { { hit_object = piece, point = { 0, 1, 0 }, distance = 1 } } end
+        return {}
+    end
+    local co = coroutine.create(env.MissionSetup.measureOutline)
+    local ok, out = coroutine.resume(co, piece, true)
+    while coroutine.status(co) ~= "dead" do ok, out = coroutine.resume(co) end
+    lu.assertTrue(ok, tostring(out))
+    lu.assertEquals({ x = 1, y = 0 }, out.flat)
+    local maxX = -math.huge
+    for _, q in ipairs(out) do maxX = math.max(maxX, q[1]) end
+    lu.assertAlmostEquals(1 / Board.MM, maxX, 0.2)
+    -- the whole flat side, not just a corner of it
+    local onIt = 0
+    for _, q in ipairs(out) do if math.abs(q[1] - maxX) < 0.01 then onIt = onIt + 1 end end
+    lu.assertEquals(2, onIt)
+end
+
 function TestMissionSetup:test_the_mission_pack_opens_at_the_mission()
     local env = table_({ 3 })
     local pdf = { Name = "Custom_PDF", Nickname = "", CustomPDF = { PDFUrl = "https://steamusercontent-a.akamaihd.net/ugc/"
@@ -381,13 +405,24 @@ function TestMissionSetup:test_the_mission_pack_opens_at_the_mission()
         { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { { Name = "Deck" }, pdf } } } })
     env.MissionSetup.setUp("capture-officer")
     TTS.settle()
-    local packs = getObjectsWithTag(env.MissionSetup.MISSION_PACK.tag)
+    local pack = env.MissionSetup.MISSION_PACK
+    local packs = getObjectsWithTag(pack.tag)
     lu.assertEquals(1, #packs)
-    lu.assertEquals(env.MissionSetup.MISSION_PACK.pageIndex(6), packs[1].Book.getPage())
-    -- the next mission turns the same copy's page
+    lu.assertEquals(pack.pageIndex(6), packs[1].Book.getPage())
+    -- and a second copy just to its right at the next page, as a mission takes two
+    local nexts = getObjectsWithTag(pack.nextTag)
+    lu.assertEquals(1, #nexts)
+    lu.assertFalse(nexts[1].hasTag(pack.tag))
+    lu.assertEquals(pack.pageIndex(6) + 1, nexts[1].Book.getPage())
+    local a, b = packs[1].getPosition(), nexts[1].getPosition()
+    lu.assertAlmostEquals(a.x + packs[1].getBounds().size.x + pack.gap, b.x, 1e-6)
+    lu.assertAlmostEquals(a.z, b.z, 1e-6)
+    -- the next mission turns the same copies' pages
     env.MissionSetup.setUp("local-trouble")
     TTS.settle()
-    lu.assertEquals(1, #getObjectsWithTag(env.MissionSetup.MISSION_PACK.tag))
+    lu.assertEquals(1, #getObjectsWithTag(pack.tag))
+    lu.assertEquals(1, #getObjectsWithTag(pack.nextTag))
+    lu.assertEquals(pack.pageIndex(4) + 1, getObjectsWithTag(pack.nextTag)[1].Book.getPage())
     lu.assertEquals(0, #TTS.messagesMatching("Mission Pack PDF isn't"))
 end
 

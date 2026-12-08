@@ -118,7 +118,8 @@ end
 
 --- The obstacles a mission's rules call for, each with the shape it is drawn as: a list of
 --- { kind = "asteroid" | "debris" | "gas" | "mine", shape = the shape's index in its kind's list, name }.
---- Shapes of a kind are drawn from a shuffled stack, refilled when it runs out, as the engine does.
+--- Shapes of a kind are drawn from a shuffled stack, refilled when it runs out, as the engine does; a
+--- shape cut for a board edge (`edge`) only where the obstacles' area runs along one.
 --- `shapes` is { asteroid = {...}, debris = {...}, gas = {...} } (MissionData's shapes, or the TTS pieces).
 function MissionPlan.obstacleKinds(plan, data, shapes)
     local mission = MissionPlan.missionById(data, plan.mission)
@@ -126,22 +127,35 @@ function MissionPlan.obstacleKinds(plan, data, shapes)
     local rng = rngOf(plan)
     local out = {}
     local stacks = {}
+    local edges = #ObstacleLayout.edgesFor(o) > 0
     local function draw(kind)
         local all = shapes[kind] or {}
-        if #all == 0 then return nil end
-        local stack = stacks[kind] or {}
-        if #stack == 0 then
-            for i = 1, #all do stack[i] = i end
-            rng:shuffle(stack)
+        local function usable(i) return all[i].edge == nil or edges end
+        local function find(list)
+            for k, i in ipairs(list) do
+                if usable(i) then return k end
+            end
+            return nil
         end
-        local i = table.remove(stack, 1)
+        local any = {}
+        for i = 1, #all do any[i] = i end
+        if not find(any) then return nil end
+        local stack = stacks[kind] or {}
+        if not find(stack) then
+            local more = {}
+            for i = 1, #all do more[i] = i end
+            rng:shuffle(more)
+            for _, i in ipairs(more) do stack[#stack + 1] = i end
+        end
+        local i = table.remove(stack, find(stack))
         stacks[kind] = stack
         return i
     end
     local function add(kind, n)
         for _ = 1, n or 0 do
             local i = kind ~= "mine" and draw(kind) or nil
-            out[#out + 1] = { kind = kind, shape = i, name = i and shapes[kind][i].name or nil, edge = i and shapes[kind][i].edge or nil }
+            local s = i and shapes[kind][i] or {}
+            out[#out + 1] = { kind = kind, shape = i, name = s.name, edge = s.edge, inset = s.inset }
         end
     end
     add("gas", o.gas)
@@ -186,6 +200,7 @@ function MissionPlan.layOutObstacles(plan, data, kinds, shapes, outlines, yield)
             turnable = k.kind ~= "mine",
             radius = (k.kind == "mine" and not outline) and MINEFIELD_RADIUS or nil,
             edge = k.edge,
+            inset = k.inset,
         }
     end
     local rng = rngOf(plan)
