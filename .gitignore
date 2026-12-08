@@ -24,3 +24,4 @@ vscode-tts
 #ignore my exploded save files
 .saves
 
+build/

@@ -1,6 +1,19 @@
 # Tabletop Simulator - X-Wing 2.0
 Updated 2024 by BeardedGamer
 
+## Loading a branch without VSCode
+
+`tools/build_save.py` builds a save file from the Lua and XML in your checkout, bundling the
+`require()`s the same way the VSCode extension's Ctrl+Alt+S does. It needs only Python 3.
+
+```bash
+python3 tools/build_save.py --name "My branch" --out "<Saves folder>/MyBranch.json"
+```
+
+The Saves folder is usually `Documents/My Games/Tabletop Simulator/Saves`. In TTS, open it from
+Games > Save & Load. Objects come from `older_versions/TS_Save_110.json`; pass `--base` to use
+another save (for example your own save of the Workshop mod) instead.
+
 ## Setting up Visual Studio Code (VSCode) for Tabletop Simulator (TTS)
 
 This guide details the setup of Visual Studio Code (VSCode) for developing scripts for Tabletop Simulator. The plugins listed are not necessarily required but are currently in use and recommended. If you have suggestions for better plugins, please share!
