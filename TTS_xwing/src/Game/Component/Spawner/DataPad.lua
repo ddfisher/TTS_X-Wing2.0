@@ -2748,6 +2748,10 @@ end
 function Dummy()
 end
 
+-- (the "Paste XWS" and "Paste HotAC pilot" labels)
+function DummyFFG()
+end
+
 function Dummy1()
     print('Please pick a faction')
 end

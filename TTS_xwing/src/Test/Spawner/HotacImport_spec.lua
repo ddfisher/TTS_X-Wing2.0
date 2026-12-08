@@ -57,6 +57,18 @@ function TestHotacImport:test_the_main_menu_has_hotac_import()
     lu.assertTrue(table.contains(buttonLabels(pad), "HotAC Import"))
 end
 
+function TestHotacImport:test_clicking_the_paste_labels_does_nothing()
+    local pad = loadDataPad()
+    TTS.clickButton(pad, "^HotAC Import$")
+    TTS.clickButton(pad, "^Paste HotAC pilot$")
+    TTS.clickButton(pad, "^Back$")
+    TTS.clickButton(pad, "^Spawn List$")
+    TTS.clickButton(pad, "^Legacy Points$")
+    TTS.clickButton(pad, "^XWS Spawner$")
+    TTS.clickButton(pad, "^Paste XWS$")
+    lu.assertEquals(0, #spawnedSquads())
+end
+
 function TestHotacImport:test_pasting_spawns_without_choosing_a_ruleset()
     local pad = loadDataPad()
     hotacImport(pad, YWING)
