@@ -12,9 +12,10 @@ local Board = {}
 Board.SIZE = 914.4
 Board.MM = 0.03637 -- TTS units per mm (Dim.mm_igu_ratio)
 Board.CENTRE = { x = -3, z = 0 }
---- The mat's edges are this far from its centre (units): a little inside the 914.4 mm the engine lays
---- out on, so a piece meant to touch an edge goes this many mm in from the engine's.
-Board.MAT_HALF = 16.55
+--- The mat's edges are this far from its centre (units): the inner faces of the Board Edge blocks
+--- (0.5 thick, centred 16.55 out), about 9 mm inside the 914.4 mm the engine lays out on, so a piece
+--- meant to touch an edge goes MAT_INSET mm in from the engine's.
+Board.MAT_HALF = 16.55 - 0.25
 Board.MAT_INSET = Board.SIZE / 2 - Board.MAT_HALF / Board.MM
 --- The height pieces are dropped from, just above the mat (it is at y = 1)
 Board.Y = 1.25

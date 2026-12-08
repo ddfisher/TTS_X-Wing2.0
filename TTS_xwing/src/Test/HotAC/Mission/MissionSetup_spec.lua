@@ -415,7 +415,7 @@ function TestMissionSetup:test_the_mission_pack_opens_at_the_mission()
     lu.assertFalse(nexts[1].hasTag(pack.tag))
     lu.assertEquals(pack.pageIndex(6) + 1, nexts[1].Book.getPage())
     local a, b = packs[1].getPosition(), nexts[1].getPosition()
-    lu.assertAlmostEquals(a.x + packs[1].getBounds().size.x + pack.gap, b.x, 1e-6)
+    lu.assertAlmostEquals(a.x + packs[1].getBounds().size.x * pack.spacing, b.x, 1e-6)
     lu.assertAlmostEquals(a.z, b.z, 1e-6)
     -- the next mission turns the same copies' pages
     env.MissionSetup.setUp("local-trouble")

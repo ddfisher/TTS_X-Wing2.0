@@ -57,7 +57,7 @@ know about (`RANDOM_SETUPS`, `SCRIPTED_SQUADS` in the generator).
   the mission's obstacle area runs along (as the engine does with its clouds cut for an
   edge), sliding only along it: its flat side is the side of its bounds whose outermost row
   of rays is fullest, found to a fraction of a millimetre, and it goes against the mat's
-  edge, about 2 mm inside the engine's 914.4 mm board (`Board.MAT_INSET`).
+  edge, about 9 mm inside the engine's 914.4 mm board (`Board.MAT_INSET`).
 - Imperial ships are spawned as generic X-Wing pilots of their type (`Pieces.IMPERIAL_PILOTS`),
   with the Initiative, extra shields and hull their HOTAC pilot card gives them, through
   the Data Pad's spawn list (`buildSpawnList`) and the Spawner, with no pilot card or
