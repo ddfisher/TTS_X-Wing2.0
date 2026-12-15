@@ -193,24 +193,13 @@ function TestDescriptionCommands:test_a_command_issued_by_a_script_runs_at_once(
     lu.assertEquals({ "move(s1)" }, calls)
 end
 
-function TestDescriptionCommands:test_a_command_without_enter_runs_once_left_alone()
+function TestDescriptionCommands:test_a_command_without_enter_never_runs()
     local env, ship, calls = setUp()
-    startChecking(env)
-    ship.setDescription("s2") -- a dial saved before this change
-    wait(1.5)
-    lu.assertEquals({}, calls)
-    wait(1)
-    lu.assertEquals({ "move(s2)" }, calls)
-    lu.assertEquals("", ship.getDescription())
-end
-
-function TestDescriptionCommands:test_only_enter_runs_a_command_with_no_delay_set()
-    local env, ship, calls = setUp()
-    env.XW_cmd.UnterminatedDelay = nil
     startChecking(env)
     ship.setDescription("s2")
     wait(10)
     lu.assertEquals({}, calls)
+    lu.assertEquals("s2", ship.getDescription())
     ship.setDescription("s2\n")
     wait(0.25)
     lu.assertEquals({ "move(s2)" }, calls)
