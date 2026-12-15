@@ -467,6 +467,9 @@ end
 ----------------------------------------------------------------------------
 -- Formation status, and putting a ship back in its formation
 
+-- The reason F.checkBreak gives a ship that leaves only because the others did
+local ALONE_REASON = 'no other ship left in its formation'
+
 -- How far a ship may be turned to line it up with its formation when it
 -- rejoins: enough for a model nudged on the table, far short of a bank (45)
 C.STRAIGHTEN_LIMIT = 15
@@ -560,7 +563,16 @@ function C:formationStatus(ship)
     end
     if #members > 1 then
         local breaks = self:wouldBreak(members)
-        if breaks[info.id] then
+        if breaks[info.id] == ALONE_REASON then
+            local others = {}
+            for _, m in ipairs(members) do
+                if m.id ~= info.id and breaks[m.id] and breaks[m.id] ~= ALONE_REASON then
+                    table.insert(others, m.name .. ' (' .. breaks[m.id] .. ')')
+                end
+            end
+            table.insert(lines, 'Warning: as it stands it would be left on its own and leave the formation, because '
+                .. (#others > 0 and table.concat(others, ', ') or 'the others') .. ' would break off.')
+        elseif breaks[info.id] then
             table.insert(lines, 'Warning: as it stands it would break formation (' .. breaks[info.id] .. ').')
         end
     end
@@ -589,9 +601,12 @@ function C:rejoinFormation(ship)
         return nil, string.format('%s has fled the board.', info.name)
     end
 
+    local saved = {}
     local function rejoin(s)
+        local before = world.info(s).config or {}
         local c = {}
-        for k, v in pairs(world.info(s).config or {}) do c[k] = v end
+        for k, v in pairs(before) do c[k] = v end
+        table.insert(saved, { ship = s, config = before })
         c.formation = c.leftFormation.id
         c.leftFormation = nil
         world.setConfig(s, c)
@@ -604,20 +619,30 @@ function C:rejoinFormation(ship)
             local i = world.info(s)
             local l = i.config and i.config.leftFormation
             if s ~= ship and not (i.config and i.config.formation) and type(l) == 'table' and l.id == formation
-                and l.round == left.round and not self.state.escaped[i.id] and with(l) then
+                and not self.state.escaped[i.id] and with(l) then
                 rejoin(s)
                 table.insert(back, s)
             end
         end
     end
     if left.whole then
-        bringBack(function(l) return l.whole end)
+        bringBack(function(l) return l.round == left.round and l.whole end)
     end
     if #self:formationMembers(formation) < 2 then
-        bringBack(function() return true end)
+        bringBack(function(l) return l.round == left.round end)
+    end
+    -- ships that left only because they were left on their own, in any round
+    if #self:formationMembers(formation) < 2 then
+        bringBack(function(l) return l.reason == ALONE_REASON end)
+    end
+    if #self:formationMembers(formation) < 2 then
+        for i = #saved, 1, -1 do world.setConfig(saved[i].ship, saved[i].config) end
+        return nil, string.format('%s can\'t rejoin formation %s: no other ship of it is left to fly with.',
+            info.name, tostring(formation))
     end
 
-    -- line up ships that were only nudged off the formation's heading
+    -- line up ships that were only nudged off the formation's heading. They line up with a ship
+    -- that stays in, else one that would only be left on its own, else the leader.
     local notes = {}
     local members = self:formationMembers(formation)
     local breaks = self:wouldBreak(members)
@@ -625,6 +650,12 @@ function C:rejoinFormation(ship)
     for _, m in ipairs(members) do
         if not breaks[m.id] then ref = m break end
     end
+    if not ref then
+        for _, m in ipairs(members) do
+            if breaks[m.id] == ALONE_REASON then ref = m break end
+        end
+    end
+    ref = ref or members[1]
     if ref and world.setHeading then
         local turned = false
         for _, m in ipairs(members) do
@@ -640,8 +671,13 @@ function C:rejoinFormation(ship)
             breaks = self:wouldBreak(members)
         end
     end
+    local why = 0
     for _, m in ipairs(members) do
-        if breaks[m.id] then
+        if breaks[m.id] and breaks[m.id] ~= ALONE_REASON then why = why + 1 end
+    end
+    for _, m in ipairs(members) do
+        -- a ship left on its own only because another breaks off needs no move of its own
+        if breaks[m.id] and not (breaks[m.id] == ALONE_REASON and why > 0) then
             table.insert(notes, string.format('%s would still break formation (%s): move it back into place', m.name, breaks[m.id]))
         end
     end

@@ -318,6 +318,52 @@ function T:test_rejoining_brings_back_the_ship_left_alone_when_a_pair_broke_up()
     lu.assertEquals('A', a2.config.formation)
 end
 
+function T:test_rejoining_a_nudged_pair_turns_the_nudged_ship_not_the_leader()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 500, z = 300, rot = FACE_T + 6 }, config = { formation = 'A', number = 2 } })
+    local c = C.new(w.world)
+    c.state.round = 2
+    c.state.activated = { a1 = true, a2 = true }
+    lu.assertEquals(2, #c:checkFormation(a2))
+    local out = c:rejoinFormation(a2)
+    lu.assertEquals({ 'Alpha 2', 'Alpha 1' }, out.names)
+    lu.assertEquals(FACE_T, a1.pose.rot)
+    lu.assertEquals(FACE_T, a2.pose.rot)
+    lu.assertEquals(1, #out.notes)
+    lu.assertStrContains(out.notes[1], 'Alpha 2 turned 6 degrees to face the same way as Alpha 1')
+end
+
+function T:test_a_ship_left_alone_in_an_earlier_round_comes_back_with_a_rejoining_ship()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 2, reason = 'no other ship left in its formation' } } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 900, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 2, reason = 'out of range 1 of its formation' } } })
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 500, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 1, reason = 'out of range 1 of its formation' } } })
+    local c = C.new(w.world)
+    local out = c:rejoinFormation(a3)
+    lu.assertEquals({ 'Alpha 3', 'Alpha 1' }, out.names)
+    lu.assertEquals('A', a1.config.formation)
+    lu.assertNil(a2.config.formation)
+end
+
+function T:test_a_ship_cannot_rejoin_a_formation_with_no_one_left_in_it()
+    local w = newWorld()
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 900, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 2, reason = 'out of range 1 of its formation' } } })
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 500, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 1, reason = 'out of range 1 of its formation' } } })
+    local c = C.new(w.world)
+    local out, err = c:rejoinFormation(a3)
+    lu.assertNil(out)
+    lu.assertStrContains(err, "Alpha 3 can't rejoin formation A")
+    lu.assertNil(a3.config.formation)
+    lu.assertEquals(1, a3.config.leftFormation.round)
+    lu.assertNil(a2.config.formation)
+end
+
 function T:test_rejoining_after_a_mistaken_hit_by_rebel_restores_the_whole_formation()
     local w = newWorld()
     local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
