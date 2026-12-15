@@ -462,19 +462,24 @@ function TestMissionSetup:test_an_ai_sheet_per_ship_type()
 end
 
 --- Shaun Tiernan's HotAC bag on the table, holding the Imperial Pilot deck (face down, as in the mod).
-local function pilotDeckInBag()
+-- mismatchedKeys: like the real save, each card's own CustomDeck key is not its CardID's deck number
+-- (card 133900 carries "1330"), and only the deck's CustomDeck has the right keys.
+local function pilotDeckInBag(mismatchedKeys)
     local back = "https://steamusercontent-a.akamaihd.net/ugc/" .. Pieces.IMPERIAL_PILOT_DECK.back .. "/C7E4/"
-    local cards, ids = {}, {}
-    for _, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
+    local cards, ids, deckFaces = {}, {}, {}
+    for n, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
         local key = tostring(math.floor(c.id / 100))
+        local face = { FaceURL = "https://steamusercontent-a.akamaihd.net/ugc/" .. c.id .. "/", BackURL = back }
+        deckFaces[key] = face
         cards[#cards + 1] = {
             Name = "Card", Nickname = "", CardID = c.id,
-            CustomDeck = { [key] = { FaceURL = "https://steamusercontent-a.akamaihd.net/ugc/" .. c.id .. "/", BackURL = back } },
+            CustomDeck = { [mismatchedKeys and tostring(1329 + n) or key] = face },
             Transform = { posX = 0, posY = 0, posZ = 0, rotX = 0, rotY = 180, rotZ = 180, scaleX = 1, scaleY = 1, scaleZ = 1 },
         }
         ids[#ids + 1] = c.id
     end
-    local deck = { Name = "Deck", Nickname = "", DeckIDs = ids, CustomDeck = { ["1339"] = { BackURL = back } }, ContainedObjects = cards }
+    local deckCustom = mismatchedKeys and deckFaces or { ["1339"] = { BackURL = back } }
+    local deck = { Name = "Deck", Nickname = "", DeckIDs = ids, CustomDeck = deckCustom, ContainedObjects = cards }
     TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
         { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { { Name = "Deck", ContainedObjects = {} }, deck } } } })
 end
@@ -532,6 +537,24 @@ function TestMissionSetup:test_each_ship_type_puts_out_its_one_card_from_the_dec
     env.MissionSetup.clear()
     TTS.settle()
     for _, obj in ipairs(cards) do lu.assertTrue(obj.isDestroyed()) end
+end
+
+function TestMissionSetup:test_a_card_whose_own_deck_key_is_wrong_gets_the_decks_face()
+    local env = table_({ 4, 4, 4, 4 })
+    pilotDeckInBag(true)
+    env.MissionSetup.setUp("pride-empire")
+    TTS.settle()
+    local n = 0
+    for _, obj in ipairs(missionObjects()) do
+        if obj.getName():find(" pilot card$") then
+            n = n + 1
+            local data = obj.getData()
+            local key = tostring(math.floor(data.CardID / 100))
+            lu.assertNotNil(data.CustomDeck[key], key)
+            lu.assertEquals("https://steamusercontent-a.akamaihd.net/ugc/" .. data.CardID .. "/", data.CustomDeck[key].FaceURL)
+        end
+    end
+    lu.assertTrue(n > 0)
 end
 
 function TestMissionSetup:test_without_the_deck_no_cards_come_out()

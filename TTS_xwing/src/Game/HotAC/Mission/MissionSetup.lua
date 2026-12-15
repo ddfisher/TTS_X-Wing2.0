@@ -805,6 +805,16 @@ local function showPilotCards(deployed)
                 if c.CardID == s.pilotCardId then cardData = c end
             end
             if cardData then
+                -- In the save, a card's own CustomDeck key can differ from its CardID's deck number (card
+                -- 133900 carries "1330"), so a lone copy would find no face. Give it the deck's entry for it.
+                local key = tostring(math.floor(cardData.CardID / 100))
+                local face = deck.CustomDeck and deck.CustomDeck[key]
+                if face and not (cardData.CustomDeck and cardData.CustomDeck[key]) then
+                    local copy = {}
+                    for k, v in pairs(cardData) do copy[k] = v end
+                    copy.CustomDeck = { [key] = face }
+                    cardData = copy
+                end
                 local sheet = state.sheets[s.card] and getObjectFromGUID(state.sheets[s.card])
                 local x = sheet and sheet.getPosition().x or MissionSetup.SHEETS_AT.x
                 local at = MissionSetup.PILOT_CARD_AT
