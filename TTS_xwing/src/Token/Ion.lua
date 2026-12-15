@@ -84,15 +84,15 @@ function hideBtn()
 end
 
 function ionMove()
-    ship.setDescription('s1')
+    ship.setDescription("s1\n")
 end
 
 function ionMoveL()
-    ship.setDescription('bl1')
+    ship.setDescription("bl1\n")
 end
 
 function ionMoveR()
-    ship.setDescription('br1')
+    ship.setDescription("br1\n")
 end
 
 function Delete()

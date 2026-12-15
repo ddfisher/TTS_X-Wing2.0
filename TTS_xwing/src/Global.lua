@@ -356,8 +356,19 @@ XW_cmd.ProcessLines = function(obj, lines)
     if not XW_cmd.Process(obj, lines[1]) then
         return false
     end
-    obj.setDescription(table.concat(lines, "\n", 2))
+    -- The rest end with a line break, as if Enter was pressed, so they don't wait
+    obj.setDescription(table.concat(lines, "\n", 2) .. "\n")
     return true
+end
+
+-- When a ship's description is read as a command
+-- TTS 2.0 saves the description with every key typed, so reading it as soon as it
+-- changed ran half-typed commands: typing "bl1" toggled the "b" and "bl" rulers
+-- before the bank. A command now runs only once it ends with a line break: type
+-- it, then press Enter. Scripts that issue commands (dials, tokens, menus,
+-- hotkeys) end theirs with "\n" too.
+XW_cmd.DescriptionReady = function(text)
+    return text:find("\n%s*$") ~= nil
 end
 
 -- Process provided command on a provided object
@@ -6243,14 +6254,18 @@ end
 
 EventSub.Register('onLoad', init_event_check)
 
--- This is called each frame
+-- This is called every 0.2 s
 function event_check()
-    -- If description is not blank, try processing it
+    -- Process a ship's description once it's a finished command (see XW_cmd.DescriptionReady)
     for k, obj in pairs(getObjectsWithTag('Ship')) do
-        if obj ~= nil and obj.getDescription() ~= '' then
+        local text = obj ~= nil and obj.getDescription() or ''
+        if XW_cmd.DescriptionReady(text) then
             Wait.frames(
                 function()
-                    XW_cmd.Process(obj, obj.getDescription())
+                    -- Skip it if it changed meanwhile: the next check sees the new text
+                    if obj ~= nil and obj.getDescription() == text then
+                        XW_cmd.Process(obj, text)
+                    end
                 end
                 , 1) -- Waiting a frame to allow Animated Ships to pick up command
         end

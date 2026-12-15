@@ -368,73 +368,73 @@ end
 --------
 -- ROLL MOVES
 function viperRollRF1()
-    if assignedShip.setDescription('vrf1') then
+    if assignedShip.setDescription("vrf1\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollRF2()
-    if assignedShip.setDescription('vrf2') then
+    if assignedShip.setDescription("vrf2\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollRF3()
-    if assignedShip.setDescription('vrf3') then
+    if assignedShip.setDescription("vrf3\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollRB1()
-    if assignedShip.setDescription('vrb1') then
+    if assignedShip.setDescription("vrb1\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollRB2()
-    if assignedShip.setDescription('vrb2') then
+    if assignedShip.setDescription("vrb2\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollRB3()
-    if assignedShip.setDescription('vrb3') then
+    if assignedShip.setDescription("vrb3\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollLF1()
-    if assignedShip.setDescription('vlf1') then
+    if assignedShip.setDescription("vlf1\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollLF2()
-    if assignedShip.setDescription('vlf2') then
+    if assignedShip.setDescription("vlf2\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollLF3()
-    if assignedShip.setDescription('vlf3') then
+    if assignedShip.setDescription("vlf3\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollLB1()
-    if assignedShip.setDescription('vlb1') then
+    if assignedShip.setDescription("vlb1\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollLB2()
-    if assignedShip.setDescription('vlb2') then
+    if assignedShip.setDescription("vlb2\n") then
         SpawnFinalButtons()
     end
 end
 
 function viperRollLB3()
-    if assignedShip.setDescription('vlb3') then
+    if assignedShip.setDescription("vlb3\n") then
         SpawnFinalButtons()
     end
 end
@@ -457,7 +457,7 @@ end
 
 -- Undo move, if undid all back to roll buttons
 function performUndo()
-    assignedShip.setDescription('q')
+    assignedShip.setDescription("q\n")
     undoToBackCount = undoToBackCount - 1
     if undoToBackCount <= 0 then
         SpawnRollButtons()
