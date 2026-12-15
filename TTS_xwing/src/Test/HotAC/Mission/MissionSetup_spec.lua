@@ -401,6 +401,108 @@ function TestMissionSetup:test_an_ai_sheet_per_ship_type()
     lu.assertEquals(n, sheets)
 end
 
+function TestMissionSetup:test_each_squad_puts_out_its_pilot_cards_under_the_sheets()
+    local env = table_({ 4, 4, 4, 4 })
+    env.MissionSetup.setUp("nobody-home")
+    TTS.settle()
+    local state = env.MissionSetup.state()
+    local plan = state.plan
+    while #MissionPlan.reinforcements(plan, Data) > 0 do
+        env.HotacMission_Next()
+        TTS.settle()
+    end
+    local at = env.MissionSetup.PILOT_CARDS_AT
+    local wanted, under = 0, {}
+    for name in pairs(plan.deployed) do
+        local squad = MissionPlan.squad(plan, name)
+        for _, entry in ipairs(env.MissionSetup.pilotCardsOf(squad.ships)) do
+            wanted = wanted + 1
+            local ai = nil
+            for _, c in ipairs(Data.aiCards) do
+                if c.id == entry.card then ai = c end
+            end
+            local cards = missionObjects(name .. ": " .. ai.name .. " pilot card")
+            lu.assertEquals(1, #cards, name .. "'s " .. ai.name .. " pilot card")
+            local card = cards[1]
+            lu.assertEquals("CardCustom", card.type)
+            lu.assertEquals(env.MissionSetup.PILOT_CARD_URL .. entry.pilot .. ".jpg", card.getCustomObject().face)
+            lu.assertEquals(entry.pilot, card.getGMNotes())
+            lu.assertTrue(card.getLock())
+            -- its ships, in the description
+            for _, s in ipairs(entry.ships) do
+                lu.assertNotNil(card.getDescription():find(s.name, 1, true), s.name)
+            end
+            -- under its type's AI sheet (or in that type's column, for a type with none)
+            local p = card.getPosition()
+            lu.assertAlmostEquals(at.z, p.z, 1e-6)
+            local column = state.columns[entry.card]
+            lu.assertTrue(math.abs(p.x - column) <= at.step * (at.perSheet - 1) / 2 + 1e-6)
+            local sheet = state.sheets[entry.card] and getObjectFromGUID(state.sheets[entry.card])
+            if Pieces.AI_SHEETS[entry.card] then lu.assertAlmostEquals(column, sheet.getPosition().x, 1e-6) end
+            -- no two in the same place
+            local key = string.format("%.2f:%.2f", p.x, p.y)
+            lu.assertNil(under[key], card.getName())
+            under[key] = true
+        end
+    end
+    lu.assertTrue(wanted > 1)
+    if os.getenv("HOTAC_ECHO") then
+        for _, obj in ipairs(missionObjects()) do
+            if obj.getName():find(" pilot card$") or obj.getName():find("^AI sheet") then
+                local p = obj.getPosition()
+                print(string.format("%6.2f %6.2f %6.2f  %s | %s", p.x, p.y, p.z, obj.getName(), tostring(obj.getDescription()):gsub("\n", " / ")))
+            end
+        end
+    end
+    local all = 0
+    for _, obj in ipairs(missionObjects()) do
+        if obj.getName():find(" pilot card$") then all = all + 1 end
+    end
+    lu.assertEquals(wanted, all)
+    -- the columns don't overlap
+    local xs = {}
+    for _, x in pairs(state.columns) do xs[#xs + 1] = x end
+    table.sort(xs)
+    for i = 2, #xs do lu.assertTrue(xs[i] - xs[i - 1] >= env.MissionSetup.SHEETS_AT.step - 1e-6) end
+
+    -- cleared with the mission
+    env.MissionSetup.clear()
+    TTS.settle()
+    for _, obj in ipairs(getAllObjects()) do lu.assertNil(obj.getName():find(" pilot card$"), obj.getName()) end
+end
+
+function TestMissionSetup:test_pilot_cards_are_only_for_ships_that_drew_one()
+    local MissionSetup = TTS.loadGlobal("Test.HotAC.Mission.MissionHost").MissionSetup
+    local ships = {
+        { name = "A1", card = "tie-fighter", pilot = "tie-fighter-academy", pilotNumber = "" },
+        { name = "A2", card = "tie-interceptor", pilot = "tie-interceptor-p6-1", pilotNumber = "v2.1", elite = true },
+        { name = "A3", card = "tie-interceptor", pilot = "tie-interceptor-p6-1", pilotNumber = "v2.1" },
+        { name = "A4", card = "lambda", pilot = "lambda-no-card", pilotNumber = "", noCard = true },
+        { name = "A5", card = "tie-bomber", pilot = "tie-bomber-p7-3", pilotNumber = "v2.1", noCard = true },
+    }
+    local out = MissionSetup.pilotCardsOf(ships)
+    lu.assertEquals(1, #out)
+    lu.assertEquals("tie-interceptor", out[1].card)
+    lu.assertEquals("tie-interceptor-p6-1", out[1].pilot)
+    lu.assertEquals(2, #out[1].ships)
+end
+
+function TestMissionSetup:test_every_pilot_card_has_a_picture()
+    local Loader = require("Test.Offline.Loader")
+    local n = 0
+    for _, p in ipairs(Data.pilotDeck) do
+        if p.number ~= "" then
+            local path = Loader.repoRoot .. "/assets/HotAC/ImperialPilotCards/" .. p.id .. ".jpg"
+            local file = io.open(path, "rb")
+            lu.assertNotNil(file, path)
+            if file then file:close() end
+            n = n + 1
+        end
+    end
+    lu.assertEquals(35, n)
+    lu.assertNotNil(io.open(Loader.repoRoot .. "/assets/HotAC/ImperialPilotCards/back.jpg", "rb"))
+end
+
 function TestMissionSetup:test_a_failure_says_where()
     local env = table_({ 3 })
     env.MissionSetup.init({

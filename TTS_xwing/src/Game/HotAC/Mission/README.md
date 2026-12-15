@@ -89,5 +89,11 @@ know about (`RANDOM_SETUPS`, `SCRIPTED_SQUADS` in the generator).
   ship's description does the same by hand. The first ship of each type to arrive puts its AI
   sheet (from the Imperial AI Sheets bag, `Pieces.AI_SHEETS`) out in a row north of the
   board. Allied ships keep their pilot cards and dials, south of the board.
+- Each squad's HOTAC Imperial pilot cards (the one it drew for each of its ship types; TIE/ln
+  Fighters are Academy Pilots and have none) are put out face up under that type's AI sheet as it
+  arrives, named for the squad, with its ships (Elite or not, Initiative, abilities) in the
+  description. The pictures are cut out of "Imperial AI and Elite Pilot Cards" v2.07.25 into
+  `assets/HotAC/ImperialPilotCards/<pilot id>.jpg` by `tools/hotac/cut-pilot-cards.py`, and are
+  loaded from this repository's `master` (`MissionSetup.PILOT_CARD_URL`).
 - Pieces with no art (Refueling Station tiles, docking bay entrances, Nobody Home's
   crippled shuttle) are plain labelled markers.

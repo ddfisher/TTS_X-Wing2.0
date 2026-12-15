@@ -11,9 +11,10 @@
 
     Ships are spawned by the Data Pad's spawn list and the mod's Spawner, at a staging
     spot off the board (north for the Empire, south for allies), then moved into place
-    and locked. Imperial AI ships get no pilot card or dial: the first ship of each type
-    to arrive puts that type's AI sheet out north of the board instead. Allied ships,
-    flown by the players, keep theirs. The plan is saved with the game.
+    and locked. Imperial AI ships get no X-Wing pilot card or dial: the first ship of each
+    type to arrive puts that type's AI sheet out north of the board instead, and each squad
+    puts the HOTAC Imperial pilot card it drew for each of its types under that type's
+    sheet. Allied ships, flown by the players, keep theirs. The plan is saved with the game.
 
     In the missions with a draw bag of number tokens (MissionDraws), the pieces the players
     scan or disable get right-click items that draw from it and carry out what the number
@@ -57,6 +58,12 @@ MissionSetup.AI_SHEETS_BAG_GUID = "0c4ffb"
 MissionSetup.AI_SHEETS_BAG_NAME = "Imperial AI Sheets"
 MissionSetup.AI_SHEET_URL = "https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/Items/aisheets/"
 MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 9, rotY = 180, scale = 3 }
+--- The HOTAC Imperial pilot cards ("Imperial AI and Elite Pilot Cards" v2.07.25, cut out into
+--- assets/HotAC/ImperialPilotCards/<pilot id>.jpg by tools/hotac/cut-pilot-cards.py): the card each squad
+--- drew for each of its ship types (p30), put out face up under that type's AI sheet as the squad arrives,
+--- `perSheet` side by side (`step` apart), then on top of those. z: between the sheets and the Turn Tracker.
+MissionSetup.PILOT_CARD_URL = "https://raw.githubusercontent.com/ddfisher/TTS_X-Wing2.0/master/assets/HotAC/ImperialPilotCards/"
+MissionSetup.PILOT_CARDS_AT = { z = 30.3, step = 2.4, perSheet = 3, rotY = 180, scale = 1, back = "back.jpg" }
 --- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page, with a
 --- second copy to its right at the next page (a mission takes two): the PDF (by its URL), where it's
 --- put out, and its page index for a printed page number (the PDF's first page is p1)
@@ -88,6 +95,8 @@ local state = {
     layout = nil,   -- { obstacles = {...}, pieces = {...} } as placed (engine frame)
     staging = {},   -- next staging spot per side { x, z }
     sheets = {},    -- the AI sheets out on the table, by AI card (ship type)
+    columns = {},   -- the x of each ship type's column north of the board (its AI sheet, its pilot cards)
+    pilotCards = {}, -- how many pilot cards are out under each ship type's sheet
     menus = {},     -- the pieces given right-click items for the mission's draws, by GUID
     busy = false,
 }
@@ -655,16 +664,47 @@ local function sheetData(file)
     return nil
 end
 
+--- The x of a ship type's column in the row north of the board, where its AI sheet and pilot cards go: the
+--- first free one, the first time.
+local function columnX(card)
+    if state.columns[card] then return state.columns[card] end
+    local at = MissionSetup.SHEETS_AT
+    local used = {}
+    for _, x in pairs(state.columns) do used[#used + 1] = x end
+    -- sheets put out by a game saved before the columns were kept
+    for c, guid in pairs(state.sheets) do
+        local obj = getObjectFromGUID(guid)
+        if obj then
+            if c == card then
+                state.columns[card] = obj.getPosition().x
+                return state.columns[card]
+            end
+            used[#used + 1] = obj.getPosition().x
+        end
+    end
+    local n = 0
+    while true do
+        local x = at.x + n * at.step
+        local free = true
+        for _, u in ipairs(used) do
+            if math.abs(u - x) < at.step / 2 then free = false end
+        end
+        if free then
+            state.columns[card] = x
+            return x
+        end
+        n = n + 1
+    end
+end
+
 --- Puts out the AI sheet of each ship type in a squad that has none out yet, in a row north of the board.
 local function showSheets(deployed)
     for _, s in ipairs(deployed.ships) do
         local file = Pieces.AI_SHEETS[s.card]
         local out = state.sheets[s.card]
         if file and not (out and getObjectFromGUID(out)) then
-            local n = 0
-            for _ in pairs(state.sheets) do n = n + 1 end
             local at = MissionSetup.SHEETS_AT
-            local pos = { at.x + n * at.step, 1.05, at.z }
+            local pos = { columnX(s.card), 1.05, at.z }
             local rot = { 0, at.rotY, 0 }
             local d = sheetData(file)
             local obj = nil
@@ -684,6 +724,59 @@ local function showSheets(deployed)
             obj.setLock(true)
             state.sheets[s.card] = obj.getGUID()
         end
+    end
+end
+
+--- The ship types of a squad whose ships fly a HOTAC Imperial pilot card (TIE/ln Fighters are Academy
+--- Pilots, with no card, and some squads draw none), in the order they come: { { card, pilot, ships } }.
+function MissionSetup.pilotCardsOf(ships)
+    local out, byCard = {}, {}
+    for _, s in ipairs(ships) do
+        if s.pilot and (s.pilotNumber or "") ~= "" and not s.noCard then
+            local entry = byCard[s.card]
+            if entry == nil then
+                entry = { card = s.card, pilot = s.pilot, ships = {} }
+                byCard[s.card] = entry
+                out[#out + 1] = entry
+            end
+            table.insert(entry.ships, s)
+        end
+    end
+    return out
+end
+
+--- Puts out the pilot card a squad drew for each of its ship types, face up under that type's AI sheet,
+--- named for the squad and the type, with its ships (Elite or not, their Initiative and abilities) in its
+--- description.
+local function showPilotCards(deployed)
+    local d = MissionSetup.data()
+    local at = MissionSetup.PILOT_CARDS_AT
+    for _, entry in ipairs(MissionSetup.pilotCardsOf(deployed.ships)) do
+        local k = state.pilotCards[entry.card] or 0
+        state.pilotCards[entry.card] = k + 1
+        local slot, layer = k % at.perSheet, math.floor(k / at.perSheet)
+        -- left to right as the players (south of the board) see them, as the sheets go
+        local x = columnX(entry.card) + (slot - (at.perSheet - 1) / 2) * at.step
+        local obj = spawnObject({
+            type = "CardCustom",
+            position = { x, 1.05 + layer * 0.2, at.z },
+            rotation = { 0, at.rotY, 0 },
+            scale = { at.scale, 1, at.scale },
+            sound = false,
+        })
+        obj.setCustomObject({
+            face = MissionSetup.PILOT_CARD_URL .. entry.pilot .. ".jpg",
+            back = MissionSetup.PILOT_CARD_URL .. at.back,
+        })
+        tagged(obj)
+        local ai = nil
+        for _, c in ipairs(d.aiCards or {}) do
+            if c.id == entry.card then ai = c end
+        end
+        obj.setName(deployed.name .. ": " .. (ai and ai.name or entry.card) .. " pilot card")
+        obj.setDescription(table.concat(MissionPlan.describeSquad(d, { ships = entry.ships }), "\n"))
+        obj.setGMNotes(entry.pilot)
+        obj.setLock(true)
     end
 end
 
@@ -768,6 +861,7 @@ local function spawnSquad(deployed)
         end
     end
     guarded("putting out the AI sheets", showSheets, deployed)
+    guarded("putting out the pilot cards", showPilotCards, deployed)
     local sq = MissionPlan.squad(state.plan, deployed.name)
     if deployed.at then
         say(deployed.name .. " arrives at " .. deployed.vector .. ":", COLOR.imperial)
@@ -1115,6 +1209,8 @@ local function clearTable()
     for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do obj.destruct() end
     state.staging = {}
     state.sheets = {}
+    state.columns = {}
+    state.pilotCards = {}
 end
 
 function MissionSetup.setUp(missionId)
@@ -1680,6 +1776,8 @@ function MissionSetup.save()
         layout = state.layout,
         staging = state.staging,
         sheets = state.sheets,
+        columns = state.columns,
+        pilotCards = state.pilotCards,
     }
 end
 
@@ -1689,6 +1787,8 @@ function MissionSetup.restore(saved)
     state.layout = saved.layout
     state.staging = saved.staging or {}
     state.sheets = saved.sheets or {}
+    state.columns = saved.columns or {}
+    state.pilotCards = saved.pilotCards or {}
     state.menus = {}
     if state.plan then
         state.plan.deployed = state.plan.deployed or {}
