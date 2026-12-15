@@ -217,6 +217,16 @@ class Bundler:
         return out, out != script
 
 
+def bundle_prelude(objs):
+    """luabundle's loader code, taken from any bundled script in the save, with {ROOT} for the root name."""
+    for o in objs:
+        parsed = parse_bundle(o.get("LuaScript") or "")
+        if parsed:
+            prelude, root, _ = parsed
+            return prelude.replace('"rootModuleName":"%s"' % root, '"rootModuleName":"{ROOT}"', 1)
+    raise SystemExit("no bundled script in the base save to copy the loader from")
+
+
 # ---------------------------------------------------------------- xml include
 XML_INC_RE = re.compile(r"<!-- include (\S+) -->")
 
@@ -250,6 +260,10 @@ def main():
     ap.add_argument("--out", help="output save path (default: build/XWing_<branch>.json in the repo)")
     ap.add_argument("--drop", action="append", default=[], metavar="GUID",
                     help="leave out the top-level object with this GUID (repeatable)")
+    ap.add_argument("--bundle", action="append", default=[], metavar="NAME=MODULE",
+                    help="give every object with this Nickname a script bundled from MODULE (e.g. "
+                         "'StarViper Mk.II roll token=Ship.Maneuver.StarViperMkIIRollGizmo'), for objects "
+                         "whose saved script is a plain copy rather than a bundle (repeatable)")
     ap.add_argument("--name", help="SaveName shown in TTS (default: base name + current git branch)")
     args = ap.parse_args()
     set_repo(args.repo)
@@ -270,6 +284,23 @@ def main():
     xml_warn = set()
     changed = 0
     targets = [save] + list(walk(save.get("ObjectStates", [])))
+    if args.bundle:
+        prelude = bundle_prelude(targets)
+        for spec in args.bundle:
+            nick, _, module = spec.partition("=")
+            if not module or b.local_source(module) is None:
+                print("  WARNING: --bundle %s: module not found locally" % spec)
+                continue
+            hits = [o for o in targets if o.get("Nickname") == nick]
+            for o in hits:
+                root = "%s.%s.lua" % (nick, o.get("GUID", "000000"))
+                o["LuaScript"] = (
+                    prelude.replace("{ROOT}", lua_str(root))
+                    + '__bundle_register("%s", function(require, _LOADED, __bundle_register, __bundle_modules)\n'
+                    % lua_str(root)
+                    + 'require("%s")\n\nend)\nreturn __bundle_require("%s")' % (lua_str(module), lua_str(root))
+                )
+            print("  --bundle %s: %d object(s)" % (nick, len(hits)))
     for o in targets:
         if o.get("LuaScript"):
             new, did = b.rebundle(o["LuaScript"])

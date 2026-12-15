@@ -16,6 +16,12 @@ another save (for example your own save of the Workshop mod) instead. `--drop <G
 top-level object out of the build; for HotAC we drop the two "312 Conquest Series" notecards
 (`--drop 1a7212 --drop 6e98e6`).
 
+Some objects carry a plain copy of their script instead of a bundle, so a normal build leaves them
+as they were saved. `--bundle "<Nickname>=<module>"` gives every object with that Nickname a script
+bundled from the module. For HotAC we bundle the StarViper roll token from source, so it sends
+its commands the way the table expects them now:
+`--bundle "StarViper Mk.II roll token=Ship.Maneuver.StarViperMkIIRollGizmo"`.
+
 ## Setting up Visual Studio Code (VSCode) for Tabletop Simulator (TTS)
 
 This guide details the setup of Visual Studio Code (VSCode) for developing scripts for Tabletop Simulator. The plugins listed are not necessarily required but are currently in use and recommended. If you have suggestions for better plugins, please share!
