@@ -356,8 +356,48 @@ XW_cmd.ProcessLines = function(obj, lines)
     if not XW_cmd.Process(obj, lines[1]) then
         return false
     end
-    obj.setDescription(table.concat(lines, "\n", 2))
+    -- The rest end with a line break, as if Enter was pressed, so they don't wait
+    obj.setDescription(table.concat(lines, "\n", 2) .. "\n")
     return true
+end
+
+-- When a ship's description is read as a command
+-- TTS 2.0 saves the description with every key typed, so reading it as soon as it
+-- changed ran half-typed commands: typing "bl1" toggled the "b" and "bl" rulers
+-- before the bank. A command now runs once it ends with a line break: type it,
+-- then press Enter. Scripts that issue commands (dials, tokens, menus, hotkeys)
+-- end theirs with "\n" too, so they run at once.
+-- A command without a line break runs once it has been left unchanged for
+-- UnterminatedDelay seconds. That keeps scripts saved before this change working,
+-- only slower: an object in a bag (dials in the Accessories bag) keeps the script
+-- it was saved with. Set it to nil to run only commands that end with Enter.
+XW_cmd.UnterminatedDelay = 2
+
+-- Does this description end with a line break (Enter)?
+XW_cmd.IsEntered = function(text)
+    return text:find("\n%s*$") ~= nil
+end
+
+-- Each ship's description when it was last checked, and since when it has been that:
+-- { [guid] = { text = ..., since = seconds } }
+XW_cmd.seenDescriptions = {}
+
+-- Should this ship's description be processed now? Called on each check, with the time.
+XW_cmd.DescriptionReady = function(obj, text, now)
+    local guid = obj.getGUID()
+    if text == "" then
+        XW_cmd.seenDescriptions[guid] = nil
+        return false
+    end
+    if XW_cmd.IsEntered(text) then
+        return true
+    end
+    local seen = XW_cmd.seenDescriptions[guid]
+    if seen == nil or seen.text ~= text then
+        XW_cmd.seenDescriptions[guid] = { text = text, since = now }
+        return false
+    end
+    return XW_cmd.UnterminatedDelay ~= nil and now - seen.since >= XW_cmd.UnterminatedDelay
 end
 
 -- Process provided command on a provided object
@@ -6206,14 +6246,19 @@ end
 
 EventSub.Register('onLoad', init_event_check)
 
--- This is called each frame
+-- This is called every 0.2 s
 function event_check()
-    -- If description is not blank, try processing it
+    -- Process a ship's description once it's a finished command (see XW_cmd.DescriptionReady)
+    local now = Time.time
     for k, obj in pairs(getObjectsWithTag('Ship')) do
-        if obj ~= nil and obj.getDescription() ~= '' then
+        local text = obj ~= nil and obj.getDescription() or ''
+        if obj ~= nil and XW_cmd.DescriptionReady(obj, text, now) then
             Wait.frames(
                 function()
-                    XW_cmd.Process(obj, obj.getDescription())
+                    -- Skip it if it changed meanwhile: the next check sees the new text
+                    if obj ~= nil and obj.getDescription() == text then
+                        XW_cmd.Process(obj, text)
+                    end
                 end
                 , 1) -- Waiting a frame to allow Animated Ships to pick up command
         end

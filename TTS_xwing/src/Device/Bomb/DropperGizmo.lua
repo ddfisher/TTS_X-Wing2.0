@@ -159,7 +159,7 @@ end
 
 -- Start a bomb drop on a ship
 function DropBomb(code)
-    assignedShip.setDescription('b:' .. code)
+    assignedShip.setDescription('b:' .. code .. "\n")
     SpawnFirstButtons()
 end
 

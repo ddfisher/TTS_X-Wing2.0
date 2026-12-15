@@ -390,15 +390,15 @@ function addSquadronMate(ship, squad)
         end
     end, 1)
     seq:waitCondition(function()
-            ship.setDescription("name " .. name)
+            ship.setDescription("name " .. name .. "\n")
         end,
         function() return Global.call("API_XWcmd_isReady", { ship = ship }) end)
     seq:waitCondition(function()
-            ship.setDescription(squad.ai)
+            ship.setDescription(squad.ai .. "\n")
         end,
         function() return Global.call("API_XWcmd_isReady", { ship = ship }) end)
     seq:waitCondition(function()
-            ship.setDescription("init 1")
+            ship.setDescription("init 1\n")
         end,
         function() return Global.call("API_XWcmd_isReady", { ship = ship }) end)
     seq:waitCondition(function()

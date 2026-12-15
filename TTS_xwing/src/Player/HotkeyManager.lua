@@ -7,20 +7,20 @@ H.arcCheckFixedArcs = function(player_color, hovered_object, world_position, key
     if hovered_object and ObjType.IsOfType(hovered_object, 'ship') then
         local fixed_arcs = hovered_object.call("GetFixedArcs")
         if #fixed_arcs > 0 then
-            hovered_object.setDescription(Global.getTable("arcToCmnd")[fixed_arcs[1]])
+            hovered_object.setDescription(Global.getTable("arcToCmnd")[fixed_arcs[1]] .. "\n")
         end
     end
 end
 
 H.arcCheckTurretArcs = function(player_color, hovered_object, world_position, key_down_up)
     if hovered_object and ObjType.IsOfType(hovered_object, 'ship') then
-        hovered_object.setDescription("turret")
+        hovered_object.setDescription("turret\n")
     end
 end
 
 H.TlAndRangeCheck = function(player_color, hovered_object, world_position, key_down_up)
     if hovered_object and ObjType.IsOfType(hovered_object, 'ship') then
-        hovered_object.setDescription("r3a")
+        hovered_object.setDescription("r3a\n")
         proxyPerformAction({ hovered_object, 'Target Lock', player_color })
     end
 end

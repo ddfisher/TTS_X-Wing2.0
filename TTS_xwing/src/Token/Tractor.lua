@@ -158,7 +158,7 @@ function hideBtn()
 end
 
 function BstS()
-    ship.setDescription('s1b')
+    ship.setDescription("s1b\n")
 end
 
 function Bl()
@@ -170,11 +170,11 @@ function Br()
 end
 
 function RotL()
-    ship.setDescription('tl4')
+    ship.setDescription("tl4\n")
 end
 
 function RotR()
-    ship.setDescription('tr4')
+    ship.setDescription("tr4\n")
 end
 
 function Delete()
