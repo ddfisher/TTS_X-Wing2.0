@@ -302,4 +302,34 @@ function T:test_description_commands()
     lu.assertNil(tie.getTable('StrikeTargets'))
 end
 
+function T:test_status_shows_the_formation_and_a_ship_can_rejoin_it()
+    local G = self.G
+    local a1 = self:ship('Alpha 1', 'Blue', 0, 200, FACE_B, 1)
+    local a2 = self:ship('Alpha 2', 'Blue', 50, 200, FACE_B + 5, 1)
+    local a3 = self:ship('Alpha 3', 'Blue', 100, 200, FACE_B, 1)
+    G.SetHotacAI({ ship = a1, config = { formation = 'Alpha', number = 1 } })
+    G.SetHotacAI({ ship = a2, config = { formation = 'Alpha', number = 2 } })
+    G.SetHotacAI({ ship = a3, config = { formation = 'Alpha', number = 3 } })
+    G.AIShowStatus({ ship = a2 })
+    lu.assertEquals(1, #TTS.messagesMatching('Formation Alpha: 2nd of 3, led by Alpha 1 %(Alpha 1, Alpha 2, Alpha 3%)'))
+    lu.assertEquals(1, #TTS.messagesMatching('as it stands it would break formation %(facing a different way'))
+
+    -- "AI hit by Rebel" by mistake breaks the whole formation; rejoining puts it all back
+    G.AIBreakFormation({ ship = a3 })
+    lu.assertNil(a1.getTable('HotacAI').formation)
+    -- what it left survives the ship's own save (its settings go through JSON)
+    lu.assertEquals('Alpha', G.JSON.decode(G.JSON.encode(a1.getTable('HotacAI'))).leftFormation.id)
+    G.AIShowStatus({ ship = a1 })
+    lu.assertEquals(1, #TTS.messagesMatching('Not in a formation: it left formation Alpha in round 1 %(Alpha 3 was damaged by a Rebel%)'))
+    G.AIRejoinFormation({ ship = a1 })
+    lu.assertEquals(1, #TTS.messagesMatching('Alpha 1, Alpha 2, Alpha 3 rejoin formation Alpha'))
+    lu.assertEquals(1, #TTS.messagesMatching('Alpha 2 turned 5 degrees to face the same way as Alpha 1'))
+    for _, s in ipairs({ a1, a2, a3 }) do
+        lu.assertEquals('Alpha', s.getTable('HotacAI').formation)
+    end
+    lu.assertEquals(FACE_B, a2.getRotation().y)
+    G.AIRejoinFormation({ ship = a1 })
+    lu.assertEquals(1, #TTS.messagesMatching('Alpha 1 is already in formation Alpha'))
+end
+
 return { TestAiGlobal = T }

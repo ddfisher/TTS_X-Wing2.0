@@ -575,6 +575,10 @@ AIModule.EnableAI = function(ship, command)
             function(argument)
                 Global.call("AIBreakFormation", { ['ship'] = ship })
             end, false)
+        ship.AddContextMenuItem("AI rejoin formation",
+            function(argument)
+                Global.call("AIRejoinFormation", { ['ship'] = ship })
+            end, false)
     end
 end
 
@@ -862,6 +866,7 @@ Entry points:
     AIActivateAll(): every AI ship still to activate this round, in order
     AINewRound(): start a new round of AI activations
     SetHotacAI({ship, config}): set a ship's AI settings (mission setup)
+    AIRejoinFormation({ship}): put a ship that broke formation by accident back in it
 ]]
 
 AIModule.YELLOW = { 1.0, 1.0, 0.2, 0.9 }
@@ -1119,6 +1124,13 @@ world.setConfig = function(ship, config)
 end
 
 world.say = aiSay
+
+-- Turns a ship in place to face `rot` (degrees), to line it up with its formation
+world.setHeading = function(ship, rot)
+    local r = ship.getRotation()
+    ship.setRotation({ r[1], rot, r[3] })
+    AIModule.cache.info[ship.getGUID()] = nil
+end
 
 -- "Nearest" (p19) measuring for one target: its range band, base-to-base distance, and angle off dead ahead
 AIModule.NearestCandidate = function(ship, target)
@@ -1572,12 +1584,37 @@ function AIBreakFormation(args)
     AIModule.Controller():breakWholeFormation(formation, ship.getName() .. ' was damaged by a Rebel')
 end
 
+-- Puts a ship that broke formation by accident back in it (with any ships that left with it)
+function AIRejoinFormation(args)
+    local ship = args.ship
+    if ship == nil then
+        return
+    end
+    AIModule.ClearCache()
+    local result, err = AIModule.Controller():rejoinFormation(ship)
+    AIModule.ClearCache()
+    if result == nil then
+        aiSay(err)
+        return
+    end
+    local names = result.names
+    aiSay(string.format('%s rejoin%s formation %s.', table.concat(names, ', '), #names == 1 and 's' or '',
+        tostring(result.formation)))
+    for _, note in ipairs(result.notes) do
+        aiSay('    ' .. note)
+    end
+end
+
 function AIShowStatus(args)
     local ship = args.ship
     local info = { config = ship.getTable('HotacAI') or {}, strikeTargets = ship.getTable('StrikeTargets') }
     local activated = AIModule.state.activated[ship.getGUID()] and 'has activated' or 'has not activated'
     aiSay(string.format('%s: %s; %s this round (round %d).', ship.getName(),
         AiBehaviour.describe(info.config, info.strikeTargets), activated, AIModule.state.round or 1))
+    AIModule.ClearCache()
+    for _, line in ipairs(AIModule.Controller():formationStatus(ship)) do
+        aiSay('    ' .. line)
+    end
 end
 
 -- "ai attack", "ai flee north", "ai escort Shuttle" ... typed in a ship's description

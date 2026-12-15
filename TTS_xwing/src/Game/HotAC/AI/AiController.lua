@@ -402,16 +402,25 @@ function C:afterMove(ship, plan, result)
     return out
 end
 
+-- A ship leaves its formation. It remembers which one, when and why, so that
+-- players can put it back if it left by accident (rejoinFormation).
+--   whole: the whole formation broke at once (condition 3)
+function C:leaveFormation(ship, why, whole)
+    local cfg = {}
+    for k, v in pairs(self.world.info(ship).config or {}) do cfg[k] = v end
+    if cfg.formation == nil then return end
+    cfg.leftFormation = { id = cfg.formation, round = self.state.round, reason = why, whole = whole or nil }
+    cfg.formation = nil
+    self.world.setConfig(ship, cfg)
+end
+
 -- Every ship in a formation breaks it (p23 condition 3). Returns their names.
 function C:breakWholeFormation(formation, why)
     local names = {}
     for _, ship in ipairs(self.world.aiShips()) do
         local info = self.world.info(ship)
         if info.config and info.config.formation == formation then
-            local cfg = {}
-            for k, v in pairs(info.config) do cfg[k] = v end
-            cfg.formation = nil
-            self.world.setConfig(ship, cfg)
+            self:leaveFormation(ship, why, true)
             table.insert(names, info.name)
         end
     end
@@ -446,16 +455,200 @@ function C:checkFormation(ship)
     local out = {}
     for _, br in ipairs(breaks) do
         local m = byId[br.id]
-        local cfg = {}
-        for k, v in pairs(world.info(m.ship).config or {}) do cfg[k] = v end
-        cfg.formation = nil
-        world.setConfig(m.ship, cfg)
+        self:leaveFormation(m.ship, br.reason, false)
         table.insert(out, { name = m.name, reason = br.reason })
         if br.reason ~= 'no other ship left in its formation' then
             say(self, string.format('%s breaks formation (%s)', m.name, br.reason))
         end
     end
     return out
+end
+
+----------------------------------------------------------------------------
+-- Formation status, and putting a ship back in its formation
+
+-- How far a ship may be turned to line it up with its formation when it
+-- rejoins: enough for a model nudged on the table, far short of a bank (45)
+C.STRAIGHTEN_LIMIT = 15
+
+local function ordinal(n)
+    local last2, last = n % 100, n % 10
+    if last2 >= 11 and last2 <= 13 then return n .. 'th' end
+    if last == 1 then return n .. 'st' end
+    if last == 2 then return n .. 'nd' end
+    if last == 3 then return n .. 'rd' end
+    return n .. 'th'
+end
+
+-- A formation's ships still in play, lowest number first:
+--   { { id, ship, name, number, rot, activated, deviated }, ... }
+function C:formationMembers(formation)
+    local members = {}
+    for _, s in ipairs(self.world.aiShips()) do
+        local i = self.world.info(s)
+        if i.config and i.config.formation == formation and not self.state.escaped[i.id] then
+            table.insert(members, {
+                id = i.id, ship = s, name = i.name, number = C.numberOf(i), rot = i.pose.rot,
+                activated = self.state.activated[i.id] == true,
+                deviated = self.state.deviated[i.id] == self.state.round,
+            })
+        end
+    end
+    return F.sortByNumber(members)
+end
+
+-- The ships that would break off this formation if it were checked now
+-- (as though every ship had moved): { [id] = reason }
+function C:wouldBreak(members)
+    local asMoved = {}
+    for _, m in ipairs(members) do
+        local c = {}
+        for k, v in pairs(m) do c[k] = v end
+        c.activated = true
+        table.insert(asMoved, c)
+    end
+    local world = self.world
+    local out = {}
+    for _, br in ipairs(F.checkBreak(asMoved, function(a, b) return world.range(a.ship, b.ship) end) or {}) do
+        out[br.id] = br.reason
+    end
+    return out
+end
+
+-- Lines for the chat on a ship's formation: which one, its leader and ships,
+-- the ship's place in it, this round's choice, and anything that would break it off.
+function C:formationStatus(ship)
+    local world = self.world
+    local info = world.info(ship)
+    local cfg = info.config or {}
+    local formation = cfg.formation
+    if not formation then
+        local left = cfg.leftFormation
+        if type(left) == 'table' and left.id then
+            return { string.format('Not in a formation: it left formation %s in round %s (%s). ' ..
+                'Right-click it and choose "AI rejoin formation" to put it back.',
+                tostring(left.id), tostring(left.round or '?'), tostring(left.reason or 'broke formation')) }
+        end
+        return { 'Not in a formation.' }
+    end
+    local members = self:formationMembers(formation)
+    local names, place = {}, nil
+    for i, m in ipairs(members) do
+        table.insert(names, m.name)
+        if m.id == info.id then place = i end
+    end
+    local lines = {}
+    if #members <= 1 then
+        table.insert(lines, string.format('Formation %s: the only ship left in it (it leaves the formation once it has moved).', tostring(formation)))
+    else
+        local where
+        if place == 1 then
+            where = string.format('the leader, 1st of %d', #members)
+        else
+            where = string.format('%s of %d, led by %s', place and ordinal(place) or 'not in play', #members, members[1].name)
+        end
+        table.insert(lines, string.format('Formation %s: %s (%s).', tostring(formation), where, table.concat(names, ', ')))
+    end
+    local choice = F.sharedChoice(self.state.formations, formation, self.state.round)
+    if choice then
+        local line = 'This round it flies ' .. tostring(choice.move)
+        if choice.goal then line = line .. '; it ' .. choice.goal.verb .. ' ' .. tostring(choice.goal.name) end
+        table.insert(lines, line .. '.')
+    else
+        table.insert(lines, string.format('No maneuver chosen yet this round: %s chooses it.',
+            members[1] and members[1].name or info.name))
+    end
+    if #members > 1 then
+        local breaks = self:wouldBreak(members)
+        if breaks[info.id] then
+            table.insert(lines, 'Warning: as it stands it would break formation (' .. breaks[info.id] .. ').')
+        end
+    end
+    return lines
+end
+
+-- Puts a ship back in the formation it left, with the ships that left it at
+-- the same time: the whole formation if it broke at once (a collision, or "AI
+-- hit by Rebel"), or the others that left that round if it would otherwise be
+-- alone (a pair that broke up). Ships turned a
+-- little off their formation's heading are lined up with it.
+-- Returns { formation = id, names = {...}, notes = {...} }, or nil and why not.
+function C:rejoinFormation(ship)
+    local world = self.world
+    local info = world.info(ship)
+    local cfg = info.config or {}
+    if cfg.formation then
+        return nil, string.format('%s is already in formation %s.', info.name, tostring(cfg.formation))
+    end
+    local left = cfg.leftFormation
+    if type(left) ~= 'table' or not left.id then
+        return nil, string.format('%s has not left a formation.', info.name)
+    end
+    local formation = left.id
+    if self.state.escaped[info.id] then
+        return nil, string.format('%s has fled the board.', info.name)
+    end
+
+    local function rejoin(s)
+        local c = {}
+        for k, v in pairs(world.info(s).config or {}) do c[k] = v end
+        c.formation = c.leftFormation.id
+        c.leftFormation = nil
+        world.setConfig(s, c)
+    end
+    local back = { ship }
+    rejoin(ship)
+    -- the ships that left with it
+    local function bringBack(with)
+        for _, s in ipairs(world.aiShips()) do
+            local i = world.info(s)
+            local l = i.config and i.config.leftFormation
+            if s ~= ship and not (i.config and i.config.formation) and type(l) == 'table' and l.id == formation
+                and l.round == left.round and not self.state.escaped[i.id] and with(l) then
+                rejoin(s)
+                table.insert(back, s)
+            end
+        end
+    end
+    if left.whole then
+        bringBack(function(l) return l.whole end)
+    end
+    if #self:formationMembers(formation) < 2 then
+        bringBack(function() return true end)
+    end
+
+    -- line up ships that were only nudged off the formation's heading
+    local notes = {}
+    local members = self:formationMembers(formation)
+    local breaks = self:wouldBreak(members)
+    local ref
+    for _, m in ipairs(members) do
+        if not breaks[m.id] then ref = m break end
+    end
+    if ref and world.setHeading then
+        local turned = false
+        for _, m in ipairs(members) do
+            local d = math.abs(G.angleDiff(ref.rot, m.rot))
+            if breaks[m.id] and d > F.SAME_HEADING and d <= C.STRAIGHTEN_LIMIT then
+                world.setHeading(m.ship, ref.rot)
+                table.insert(notes, string.format('%s turned %.0f degrees to face the same way as %s', m.name, d, ref.name))
+                turned = true
+            end
+        end
+        if turned then
+            members = self:formationMembers(formation)
+            breaks = self:wouldBreak(members)
+        end
+    end
+    for _, m in ipairs(members) do
+        if breaks[m.id] then
+            table.insert(notes, string.format('%s would still break formation (%s): move it back into place', m.name, breaks[m.id]))
+        end
+    end
+
+    local names = {}
+    for _, s in ipairs(back) do table.insert(names, world.info(s).name) end
+    return { formation = formation, names = names, notes = notes }
 end
 
 return C

@@ -79,6 +79,9 @@ function initContextMenu()
                 self.addContextMenuItem("AI hit by Rebel",
                     function(argument) Global.call("AIBreakFormation", { ['ship'] = self }) end,
                     false)
+                self.addContextMenuItem("AI rejoin formation",
+                    function(argument) Global.call("AIRejoinFormation", { ['ship'] = self }) end,
+                    false)
             end
             addMissionMenu()
         end

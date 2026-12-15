@@ -20,6 +20,7 @@
 --     fleeEdge = 'T'|'B'|'L'|'R' (or north/south/west/east, top/bottom/left/right),
 --     fleeTo = name or GUID of an object to flee toward,
 --     formation = id shared by the ships flying together,
+--     leftFormation = { id, round, reason, whole } of the formation it last broke off,
 --     number = the number on its base (activation order within an Initiative),
 --     init = its Initiative, squad = its squad's name, ... }
 --
@@ -147,6 +148,7 @@ B.applyCommand = function(config, cmd)
             if edge then out.fleeEdge = edge else out.fleeTo = arg end
         end
     elseif word == 'formation' then
+        out.leftFormation = nil
         if arg == '' or arg:lower() == 'none' or arg:lower() == 'off' then
             out.formation = nil
         else
