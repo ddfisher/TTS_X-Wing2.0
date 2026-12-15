@@ -41,6 +41,12 @@ MissionSetup.FORMAT = "2.0-legacy"
 MissionSetup.PROBE_GRID = 24
 --- Frames to wait for a squad to spawn before giving up on it
 MissionSetup.SPAWN_TIMEOUT = 60 * 60
+--- Ships are dropped onto the mat (its top is at y = 1) from this height, unlocked, and locked in place
+--- once they have come to rest on it, or after SHIP_SETTLE_TIMEOUT frames at most. A height a ship
+--- seems to have come to rest at below SHIP_REST_MIN_Y (fallen through the mat) isn't believed.
+MissionSetup.SHIP_DROP_Y = Board.Y
+MissionSetup.SHIP_SETTLE_TIMEOUT = 60 * 4
+MissionSetup.SHIP_REST_MIN_Y = 0.9
 --- Frames to wait for the clouds' meshes to load before measuring them anyway
 MissionSetup.CLOUD_LOAD_TIMEOUT = 60 * 10
 --- Where squads are spawned (and allies' pilot cards and dials stay): the Empire's in rows north of the board, allies'
@@ -617,27 +623,63 @@ local function spawnShips(specs, faction, side, ai)
         end
     end
     waitFrames(2)
+    -- Each ship is dropped, unlocked, just above its spot and left to come to rest on the mat, and only
+    -- then put exactly in place and locked: locked where it was dropped, it would hang above the mat
+    -- (and keep that height through every move, which keeps a ship's height).
+    local placing = {}
     for _, spec in ipairs(specs) do
         local ship = ships[spec.name]
         if ship ~= nil then
-            local from = ship.getPosition()
-            local to = Board.toWorld(spec.pose.x, spec.pose.y, Board.Y + 0.1)
+            local to = Board.toWorld(spec.pose.x, spec.pose.y, MissionSetup.SHIP_DROP_Y)
             local rot = { 0, Board.shipRotY(spec.pose.h), 0 }
-            ship.setPosition(to)
-            ship.setRotation(rot)
-            ship.setLock(true)
-            -- the turret arc indicators the Spawner put down on the ship
+            local from = ship.getPosition()
+            -- the turret arc indicators the Spawner put down on the ship: they go with it, held (locked)
+            -- at the height they had over it until it has come to rest
+            local arcs = {}
             for _, obj in ipairs(spawned) do
                 if obj ~= ship and tostring(obj.getName()):find("Arc Indicator", 1, true) then
-                    local p = obj.getPosition()
-                    if math.abs(p.x - from.x) < 0.6 and math.abs(p.z - from.z) < 0.6 then
-                        obj.setPosition({ to[1], p.y - from.y + to[2], to[3] })
+                    local at = obj.getPosition()
+                    if math.abs(at.x - from.x) < 0.6 and math.abs(at.z - from.z) < 0.6 then
+                        arcs[#arcs + 1] = { obj = obj, rise = at.y - from.y, locked = obj.getLock() }
+                        obj.setLock(true)
+                        obj.setPosition({ to[1], to[2] + at.y - from.y, to[3] })
                         obj.setRotation(rot)
                     end
                 end
             end
+            placing[#placing + 1] = { ship = ship, to = to, rot = rot, arcs = arcs }
+            ship.setLock(false)
+            ship.setPosition(to)
+            ship.setRotation(rot)
         else
             say("HOTAC: " .. spec.name .. " didn't spawn.", COLOR.warn)
+        end
+    end
+    if #placing == 0 then return ships end
+    waitFrames(5)
+    waitUntil(function()
+        for _, p in ipairs(placing) do
+            if not p.ship.isDestroyed() and not p.ship.resting then return false end
+        end
+        return true
+    end, MissionSetup.SHIP_SETTLE_TIMEOUT)
+    for _, p in ipairs(placing) do
+        local ship = p.ship
+        if not ship.isDestroyed() then
+            -- at the height it came to rest at (kept within the drop, should it not have come to rest)
+            local y = ship.getPosition().y
+            if not (y >= MissionSetup.SHIP_REST_MIN_Y and y <= p.to[2]) then y = p.to[2] end
+            local to = { p.to[1], y, p.to[3] }
+            ship.setPosition(to)
+            ship.setRotation(p.rot)
+            ship.setLock(true)
+            for _, a in ipairs(p.arcs) do
+                if not a.obj.isDestroyed() then
+                    a.obj.setPosition({ to[1], to[2] + a.rise, to[3] })
+                    a.obj.setRotation(p.rot)
+                    a.obj.setLock(a.locked)
+                end
+            end
         end
     end
     return ships
