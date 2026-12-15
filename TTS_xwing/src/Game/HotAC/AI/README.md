@@ -25,10 +25,21 @@ forgets its formations' choices and the ships that fled.
 Right-click an AI ship for:
 
 - **AI move and action** / **AI move only**: activate just that ship.
-- **AI status**: its behaviour, formation, number and whether it has activated.
+- **AI status**: its behaviour, number and whether it has activated, then its
+  formation: the formation's ships, its leader (the lowest number, which
+  chooses the maneuver), this ship's place in it, the maneuver and target
+  chosen this round, and a warning if, as it stands, it would break off. For a
+  ship that has left its formation: which one, when and why.
 - **AI hit by Rebel**: it suffered damage from a Rebel ship, so its whole
   formation breaks (p23, condition 3). Collisions with Rebels are noticed
   automatically; damage isn't.
+- **AI rejoin formation**: puts a ship that broke formation by accident (a
+  model nudged on the table, a mistaken "AI hit by Rebel") back in the
+  formation it left. If the whole formation broke at once, it all rejoins; if
+  the ship would otherwise be alone (a pair that broke up), the ships that left
+  that round rejoin with it. A ship turned up to 15° off its formation's heading
+  is turned back in line; anything else that would still break it off (out of
+  range 1) is named in the chat, for you to move it back into place.
 
 The chat gives one line per AI ship: its name, behaviour and formation, what
 it's after in red (its target, or "flies in formation" for a ship flying its
