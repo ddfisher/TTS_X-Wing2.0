@@ -54,9 +54,56 @@ local function byId(list)
     return out
 end
 
---- The deck and AI cards a mission draws from (MissionData's pilotDeck and aiCards).
-function Squads.newDeck(data, removedCards)
-    return { pilots = data.pilotDeck, ai = byId(data.aiCards), removed = removedCards or {} }
+--- The deck and AI cards a mission draws from (MissionData's pilotDeck and aiCards). `tableCards` is
+--- the Imperial Pilot deck on the table, if there is one (Pieces.IMPERIAL_PILOT_DECK.cards: { { id =
+--- its CardID, pilot = the engine's pilot id }, ... }): a ship type it has cards of draws only from
+--- those, one entry per card (so a card it has twice comes up twice as often), each carrying its CardID
+--- (`cardId`); a type it has none of draws from the engine's cards.
+function Squads.newDeck(data, removedCards, tableCards)
+    local pilots = data.pilotDeck
+    if tableCards and #tableCards > 0 then
+        local byPilot, onTable = byId(data.pilotDeck), {}
+        local fromTable = {}
+        for _, c in ipairs(tableCards) do
+            local p = byPilot[c.pilot]
+            if p then
+                local copy = {}
+                for k, v in pairs(p) do copy[k] = v end
+                copy.cardId = c.id
+                fromTable[#fromTable + 1] = copy
+                onTable[p.card] = true
+            end
+        end
+        pilots = {}
+        for _, p in ipairs(data.pilotDeck) do
+            if not onTable[p.card] then pilots[#pilots + 1] = p end
+        end
+        for _, p in ipairs(fromTable) do pilots[#pilots + 1] = p end
+    end
+    return { pilots = pilots, ai = byId(data.aiCards), removed = removedCards or {} }
+end
+
+--- What tells one card in the deck from another (a card on the table by its CardID).
+function Squads.cardKey(p)
+    return p.cardId or p.id
+end
+
+--- The card drawn for a ship type, as a plan keeps it: { pilot = the engine's pilot id, cardId = its
+--- CardID if it's a card of the deck on the table }.
+function Squads.cardRecord(p)
+    return { pilot = p.id, cardId = p.cardId }
+end
+
+--- The deck's card for a record (Squads.cardRecord), or nil if the deck hasn't it.
+function Squads.cardFor(deck, record)
+    if record == nil then return nil end
+    for _, p in ipairs(deck.pilots) do
+        if p.id == record.pilot and p.cardId == record.cardId then return p end
+    end
+    for _, p in ipairs(deck.pilots) do
+        if p.id == record.pilot then return p end
+    end
+    return nil
 end
 
 local function isRemoved(deck, p)
@@ -102,13 +149,13 @@ function Squads.drawPilotCard(deck, rng, ok, used)
     for _, p in ipairs(deck.pilots) do
         if p.card ~= "tie-fighter" and deck.ai[p.card] and not isRemoved(deck, p) and ok(p) then
             pool[#pool + 1] = p
-            if not used[p.id] then fresh[#fresh + 1] = p end
+            if not used[Squads.cardKey(p)] then fresh[#fresh + 1] = p end
         end
     end
     local from = #fresh > 0 and fresh or pool
     if #from == 0 then return nil end
     local card = rng:pick(from)
-    used[card.id] = true
+    used[Squads.cardKey(card)] = true
     return card
 end
 
@@ -140,14 +187,26 @@ end
 --- Builds every Imperial ship of a mission (p28-31), as plain records grouped by squad:
 --- { { squad = def, ships = { { name, number, squad, card, elite, init, pilot, abilities, shields,
 ---   behaviour, fleeEdge, random }, ... } }, ... }. A squad with no ships for this many players is left out.
-function Squads.build(mission, deck, players, rebelInit, rng)
+--- Each ship type flies one card for the whole mission, whichever squad it's in (the playgroup's rule; the
+--- Campaign Book's p30 has one per type per squad): `typeCards` (filled in, and returned) keeps it by
+--- AI card, as Squads.cardRecord; a type already in it flies that card.
+function Squads.build(mission, deck, players, rebelInit, rng, typeCards)
+    typeCards = typeCards or {}
     local number = 1
     local used = {}
+    --- The mission's card for a ship type: the one it has, else `draw()`'s, kept for the mission.
+    local function missionCard(card, draw)
+        local p = Squads.cardFor(deck, typeCards[card])
+        if p then return p end
+        p = draw()
+        if p then typeCards[card] = Squads.cardRecord(p) end
+        return p
+    end
     local out = {}
     for _, squad in ipairs(mission.squads) do
         local types = Squads.squadTypes(squad, players, rebelInit)
         if #types > 0 then
-            -- one Imperial Pilot card per type in a squad, the same for all its ships (p30)
+            -- one Imperial Pilot card per type, the same for all its ships (p30), and for the whole mission
             local drawn = {}
             local function randomOk(p) return not contains(squad.notTypes, p.card) end
             -- (set to nil out loud: TTS's Lua can leave a bare `local` in a loop holding an old value)
@@ -179,7 +238,9 @@ function Squads.build(mission, deck, players, rebelInit, rng)
                         end
                     end
                     card = pilot.card
-                    if not drawn[card] and not squad.noCard then drawn[card] = pilot end
+                    if not drawn[card] and not squad.noCard then
+                        drawn[card] = missionCard(card, function() return pilot end)
+                    end
                 end
                 if not deck.ai[card] then error("Unknown AI ship " .. tostring(card)) end
                 if not drawn[card] then
@@ -190,14 +251,16 @@ function Squads.build(mission, deck, players, rebelInit, rng)
                         drawn[card] = Squads.noCardPilot(deck, card)
                     else
                         -- a specific type: draw until a card of that type comes up (p30)
-                        local pool = Squads.pilotsFor(deck, card)
-                        local fresh = {}
-                        for _, p in ipairs(pool) do
-                            if not used[p.id] then fresh[#fresh + 1] = p end
-                        end
-                        local pilot = rng:pick(#fresh > 0 and fresh or pool)
-                        used[pilot.id] = true
-                        drawn[card] = pilot
+                        drawn[card] = missionCard(card, function()
+                            local pool = Squads.pilotsFor(deck, card)
+                            local fresh = {}
+                            for _, p in ipairs(pool) do
+                                if not used[Squads.cardKey(p)] then fresh[#fresh + 1] = p end
+                            end
+                            local pilot = rng:pick(#fresh > 0 and fresh or pool)
+                            used[Squads.cardKey(pilot)] = true
+                            return pilot
+                        end)
                     end
                 end
                 local pilot = drawn[card]
@@ -211,6 +274,7 @@ function Squads.build(mission, deck, players, rebelInit, rng)
                     init = init,
                     pilot = pilot.id,
                     pilotNumber = pilot.number,
+                    pilotCardId = pilot.cardId,
                     abilities = abilities,
                     shields = t.shields,
                     behaviour = squad.ai,
@@ -223,7 +287,7 @@ function Squads.build(mission, deck, players, rebelInit, rng)
             out[#out + 1] = { squad = squad, ships = ships }
         end
     end
-    return out
+    return out, typeCards
 end
 
 -- Formations

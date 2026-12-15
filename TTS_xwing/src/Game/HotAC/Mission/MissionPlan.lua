@@ -42,7 +42,9 @@ local function saveRng(plan, r)
 end
 
 --- A new plan for a mission. opts: players (1-6), rebelInit (the Rebels' average Initiative, rounded
---- down), seed, removedCards (Imperial pilot cards a campaign took out of the deck).
+--- down), seed, removedCards (Imperial pilot cards a campaign took out of the deck), tableCards (the
+--- Imperial Pilot deck on the table, as Squads.newDeck takes it). Each ship type flies one Imperial Pilot
+--- card for the whole mission: `typeCards` keeps them, by AI card (Squads.build).
 function MissionPlan.new(data, missionId, opts)
     local mission = MissionPlan.missionById(data, missionId)
     if not mission then error("Unknown mission " .. tostring(missionId)) end
@@ -56,9 +58,12 @@ function MissionPlan.new(data, missionId, opts)
         seed = opts.seed,
         squads = {},
         deployed = {},
+        tableCards = opts.tableCards,
+        removedCards = opts.removedCards,
+        typeCards = {},
     }
-    local deck = Squads.newDeck(data, opts.removedCards)
-    for _, s in ipairs(Squads.build(mission, deck, players, rebelInit, rng)) do
+    local deck = Squads.newDeck(data, opts.removedCards, opts.tableCards)
+    for _, s in ipairs(Squads.build(mission, deck, players, rebelInit, rng, plan.typeCards)) do
         local def = s.squad
         plan.squads[#plan.squads + 1] = { name = def.name, ships = s.ships, arrival = def.arrival, vectors = def.vectors, ai = def.ai }
     end
@@ -74,9 +79,9 @@ end
 --- up at `at` ({ x, y, h, label }) rather than at a vector, due in round `arrival`. As the engine's
 --- buildImperials. Returns the squad.
 function MissionPlan.addSquad(plan, data, spec)
-    local deck = Squads.newDeck(data)
+    local deck = Squads.newDeck(data, plan.removedCards, plan.tableCards)
     local rng = rngOf(plan)
-    local pilot = rng:pick(Squads.pilotsFor(deck, spec.card))
+    local pilot = MissionPlan.typeCard(plan, deck, spec.card, rng)
     saveRng(plan, rng)
     local number = 0
     for _, s in ipairs(plan.squads) do
@@ -95,6 +100,7 @@ function MissionPlan.addSquad(plan, data, spec)
             init = init,
             pilot = pilot.id,
             pilotNumber = pilot.number,
+            pilotCardId = pilot.cardId,
             abilities = abilities,
             behaviour = "attack",
             random = false,
@@ -106,9 +112,21 @@ function MissionPlan.addSquad(plan, data, spec)
     return squad
 end
 
+--- The mission's Imperial Pilot card for a ship type (plan.typeCards): the one it has, else one drawn at
+--- random from that type's cards, kept for the rest of the mission.
+function MissionPlan.typeCard(plan, deck, card, rng)
+    plan.typeCards = plan.typeCards or {}
+    local p = Squads.cardFor(deck, plan.typeCards[card])
+    if p then return p end
+    p = rng:pick(Squads.pilotsFor(deck, card))
+    plan.typeCards[card] = Squads.cardRecord(p)
+    return p
+end
+
 --- Revenge (p30): one Elite TIE Interceptor per player, each hunting a Rebel, highest Initiative first,
---- and using that pilot's own Initiative for its pilot card's rows. Each arrives in round 1 at its own
---- vector, no two the same. `rebels` is { { name, init }, ... } (players' ships), or nil to use the
+--- and using that pilot's own Initiative for its pilot card's rows. They all fly the Interceptors' one card
+--- for the mission (the Mission Pack has each player draw one; the playgroup flies one card per type).
+--- Each arrives in round 1 at its own vector, no two the same. `rebels` is { { name, init }, ... } (players' ships), or nil to use the
 --- average Initiative for all of them. As the engine's Revenge setup script.
 function MissionPlan.buildAces(plan, mission, deck, rebels, rng)
     local byInit = {}
@@ -124,7 +142,7 @@ function MissionPlan.buildAces(plan, mission, deck, rebels, rng)
     for _, v in ipairs(mission.vectors) do free[#free + 1] = v.name end
     for n = 1, math.min(12, plan.players) do
         local hunted = byInit[(n - 1) % #byInit + 1]
-        local pilot = rng:pick(Squads.pilotsFor(deck, "tie-interceptor"))
+        local pilot = MissionPlan.typeCard(plan, deck, "tie-interceptor", rng)
         local init, abilities = Squads.pilotFor(pilot, true, hunted.init)
         local vi = rng:int(1, #free)
         local vector = table.remove(free, vi)
@@ -144,6 +162,7 @@ function MissionPlan.buildAces(plan, mission, deck, rebels, rng)
                 init = init,
                 pilot = pilot.id,
                 pilotNumber = pilot.number,
+                pilotCardId = pilot.cardId,
                 abilities = abilities,
                 behaviour = "attack",
                 random = false,
