@@ -97,6 +97,7 @@ local function newWorld(opts)
         return w.rolls[w.rolled] or 1
     end
     world.setConfig = function(s, cfg) s.config = cfg end
+    world.setHeading = function(s, rot) s.pose.rot = rot end
     world.say = function(text) table.insert(w.said, text) end
     w.world = world
     return w
@@ -267,6 +268,140 @@ function T:test_breaking_formation_once_everyone_has_moved()
     lu.assertNil(a3.config.formation)
     lu.assertEquals(a1.config.formation, 'A')
     lu.assertStrContains(w.said[1], 'Alpha 3 breaks formation')
+end
+
+function T:test_a_ship_that_broke_formation_by_accident_rejoins_it_turned_back_in_line()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 500, z = 300, rot = FACE_T }, config = { formation = 'A', number = 2 } })
+    -- nudged on the table: 6 degrees off the others
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 560, z = 300, rot = FACE_T + 6 }, config = { formation = 'A', number = 3 } })
+    local c = C.new(w.world)
+    c.state.round = 3
+    c.state.activated = { a1 = true, a2 = true, a3 = true }
+    lu.assertEquals({ { name = 'Alpha 3', reason = 'facing a different way from most of its formation' } }, c:checkFormation(a3))
+    lu.assertNil(a3.config.formation)
+    lu.assertEquals({ id = 'A', round = 3, reason = 'facing a different way from most of its formation' }, a3.config.leftFormation)
+    lu.assertStrContains(table.concat(c:formationStatus(a3), ' '), 'left formation A in round 3')
+
+    local out = c:rejoinFormation(a3)
+    lu.assertEquals('A', out.formation)
+    lu.assertEquals({ 'Alpha 3' }, out.names)
+    lu.assertEquals('A', a3.config.formation)
+    lu.assertNil(a3.config.leftFormation)
+    lu.assertEquals(FACE_T, a3.pose.rot)
+    lu.assertStrContains(out.notes[1], 'Alpha 3 turned 6 degrees to face the same way as Alpha 1')
+    lu.assertEquals(1, #out.notes)
+    -- the others are untouched; asking again says it's already in
+    lu.assertEquals('A', a1.config.formation)
+    lu.assertEquals('A', a2.config.formation)
+    local again, err = c:rejoinFormation(a3)
+    lu.assertNil(again)
+    lu.assertStrContains(err, 'already in formation A')
+end
+
+function T:test_rejoining_brings_back_the_ship_left_alone_when_a_pair_broke_up()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 800, z = 300, rot = FACE_T }, config = { formation = 'A', number = 2 } })
+    local c = C.new(w.world)
+    c.state.activated = { a1 = true, a2 = true }
+    lu.assertEquals(2, #c:checkFormation(a2))
+    lu.assertNil(a1.config.formation)
+    lu.assertNil(a2.config.formation)
+    -- moved back into place by hand, then put back in formation
+    a2.pose.x = 500
+    local out = c:rejoinFormation(a2)
+    lu.assertEquals({ 'Alpha 2', 'Alpha 1' }, out.names)
+    lu.assertEquals({}, out.notes)
+    lu.assertEquals('A', a1.config.formation)
+    lu.assertEquals('A', a2.config.formation)
+end
+
+function T:test_rejoining_a_nudged_pair_turns_the_nudged_ship_not_the_leader()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 500, z = 300, rot = FACE_T + 6 }, config = { formation = 'A', number = 2 } })
+    local c = C.new(w.world)
+    c.state.round = 2
+    c.state.activated = { a1 = true, a2 = true }
+    lu.assertEquals(2, #c:checkFormation(a2))
+    local out = c:rejoinFormation(a2)
+    lu.assertEquals({ 'Alpha 2', 'Alpha 1' }, out.names)
+    lu.assertEquals(FACE_T, a1.pose.rot)
+    lu.assertEquals(FACE_T, a2.pose.rot)
+    lu.assertEquals(1, #out.notes)
+    lu.assertStrContains(out.notes[1], 'Alpha 2 turned 6 degrees to face the same way as Alpha 1')
+end
+
+function T:test_a_ship_left_alone_in_an_earlier_round_comes_back_with_a_rejoining_ship()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 2, reason = 'no other ship left in its formation' } } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 900, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 2, reason = 'out of range 1 of its formation' } } })
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 500, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 1, reason = 'out of range 1 of its formation' } } })
+    local c = C.new(w.world)
+    local out = c:rejoinFormation(a3)
+    lu.assertEquals({ 'Alpha 3', 'Alpha 1' }, out.names)
+    lu.assertEquals('A', a1.config.formation)
+    lu.assertNil(a2.config.formation)
+end
+
+function T:test_a_ship_cannot_rejoin_a_formation_with_no_one_left_in_it()
+    local w = newWorld()
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 900, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 2, reason = 'out of range 1 of its formation' } } })
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 500, z = 300, rot = FACE_T },
+        config = { leftFormation = { id = 'A', round = 1, reason = 'out of range 1 of its formation' } } })
+    local c = C.new(w.world)
+    local out, err = c:rejoinFormation(a3)
+    lu.assertNil(out)
+    lu.assertStrContains(err, "Alpha 3 can't rejoin formation A")
+    lu.assertNil(a3.config.formation)
+    lu.assertEquals(1, a3.config.leftFormation.round)
+    lu.assertNil(a2.config.formation)
+end
+
+function T:test_rejoining_after_a_mistaken_hit_by_rebel_restores_the_whole_formation()
+    local w = newWorld()
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 500, z = 300, rot = FACE_T }, config = { formation = 'A', number = 2 } })
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 560, z = 300, rot = FACE_T }, config = { formation = 'A', number = 3 } })
+    local b1 = w.add({ id = 'b1', name = 'Beta 1', pose = { x = 200, z = 600, rot = FACE_T }, config = { leftFormation = { id = 'A', round = 1, reason = 'out of range 1 of its formation' } } })
+    local c = C.new(w.world)
+    c:breakWholeFormation('A', 'Alpha 2 was damaged by a Rebel')
+    lu.assertNil(a1.config.formation)
+    local out = c:rejoinFormation(a2)
+    lu.assertEquals({ 'Alpha 2', 'Alpha 1', 'Alpha 3' }, out.names)
+    lu.assertEquals('A', a1.config.formation)
+    lu.assertEquals('A', a3.config.formation)
+    -- a ship that left on its own isn't pulled back with them
+    lu.assertNil(b1.config.formation)
+    local none, err = c:rejoinFormation(w.add({ id = 'c1', name = 'Gamma 1', pose = { x = 0, z = 0, rot = 0 } }))
+    lu.assertNil(none)
+    lu.assertStrContains(err, 'has not left a formation')
+end
+
+function T:test_formation_status_names_the_leader_the_ships_and_its_place()
+    local w = newWorld({ rolls = { 6 } })
+    local a1 = w.add({ id = 'a1', name = 'Alpha 1', pose = { x = 440, z = 300, rot = FACE_T }, config = { formation = 'A', number = 1 } })
+    local a2 = w.add({ id = 'a2', name = 'Alpha 2', pose = { x = 500, z = 300, rot = FACE_T }, config = { formation = 'A', number = 2 } })
+    local a3 = w.add({ id = 'a3', name = 'Alpha 3', pose = { x = 900, z = 300, rot = FACE_T }, config = { formation = 'A', number = 3 } })
+    w.add({ id = 'x', name = 'X-Wing', side = 'rebel', pose = { x = 440, z = 450, rot = FACE_B } })
+    local c = C.new(w.world)
+    lu.assertEquals({
+        'Formation A: the leader, 1st of 3 (Alpha 1, Alpha 2, Alpha 3).',
+        'No maneuver chosen yet this round: Alpha 1 chooses it.',
+    }, c:formationStatus(a1))
+    local p1 = c:plan(a1)
+    local lines = c:formationStatus(a2)
+    lu.assertEquals('Formation A: 2nd of 3, led by Alpha 1 (Alpha 1, Alpha 2, Alpha 3).', lines[1])
+    lu.assertEquals('This round it flies ' .. p1.shared .. '; it targets X-Wing.', lines[2])
+    lu.assertEquals(2, #lines)
+    lu.assertStrContains(c:formationStatus(a3)[3], 'would break formation (out of range 1 of its formation)')
+    lu.assertEquals({ 'Not in a formation.' }, c:formationStatus(w.objects['X-Wing']))
 end
 
 function T:test_colliding_with_a_rebel_breaks_the_whole_formation()

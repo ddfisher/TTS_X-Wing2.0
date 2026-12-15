@@ -356,8 +356,19 @@ XW_cmd.ProcessLines = function(obj, lines)
     if not XW_cmd.Process(obj, lines[1]) then
         return false
     end
-    obj.setDescription(table.concat(lines, "\n", 2))
+    -- The rest end with a line break, as if Enter was pressed, so they don't wait
+    obj.setDescription(table.concat(lines, "\n", 2) .. "\n")
     return true
+end
+
+-- When a ship's description is read as a command
+-- TTS 2.0 saves the description with every key typed, so reading it as soon as it
+-- changed ran half-typed commands: typing "bl1" toggled the "b" and "bl" rulers
+-- before the bank. A command now runs only once it ends with a line break: type
+-- it, then press Enter. Scripts that issue commands (dials, tokens, menus,
+-- hotkeys) end theirs with "\n" too.
+XW_cmd.DescriptionReady = function(text)
+    return text:find("\n%s*$") ~= nil
 end
 
 -- Process provided command on a provided object
@@ -574,6 +585,10 @@ AIModule.EnableAI = function(ship, command)
         ship.AddContextMenuItem("AI hit by Rebel",
             function(argument)
                 Global.call("AIBreakFormation", { ['ship'] = ship })
+            end, false)
+        ship.AddContextMenuItem("AI rejoin formation",
+            function(argument)
+                Global.call("AIRejoinFormation", { ['ship'] = ship })
             end, false)
     end
 end
@@ -862,6 +877,7 @@ Entry points:
     AIActivateAll(): every AI ship still to activate this round, in order
     AINewRound(): start a new round of AI activations
     SetHotacAI({ship, config}): set a ship's AI settings (mission setup)
+    AIRejoinFormation({ship}): put a ship that broke formation by accident back in it
 ]]
 
 AIModule.YELLOW = { 1.0, 1.0, 0.2, 0.9 }
@@ -1119,6 +1135,13 @@ world.setConfig = function(ship, config)
 end
 
 world.say = aiSay
+
+-- Turns a ship in place to face `rot` (degrees), to line it up with its formation
+world.setHeading = function(ship, rot)
+    local r = ship.getRotation()
+    ship.setRotation({ r[1], rot, r[3] })
+    AIModule.cache.info[ship.getGUID()] = nil
+end
 
 -- "Nearest" (p19) measuring for one target: its range band, base-to-base distance, and angle off dead ahead
 AIModule.NearestCandidate = function(ship, target)
@@ -1572,12 +1595,37 @@ function AIBreakFormation(args)
     AIModule.Controller():breakWholeFormation(formation, ship.getName() .. ' was damaged by a Rebel')
 end
 
+-- Puts a ship that broke formation by accident back in it (with any ships that left with it)
+function AIRejoinFormation(args)
+    local ship = args.ship
+    if ship == nil then
+        return
+    end
+    AIModule.ClearCache()
+    local result, err = AIModule.Controller():rejoinFormation(ship)
+    AIModule.ClearCache()
+    if result == nil then
+        aiSay(err)
+        return
+    end
+    local names = result.names
+    aiSay(string.format('%s rejoin%s formation %s.', table.concat(names, ', '), #names == 1 and 's' or '',
+        tostring(result.formation)))
+    for _, note in ipairs(result.notes) do
+        aiSay('    ' .. note)
+    end
+end
+
 function AIShowStatus(args)
     local ship = args.ship
     local info = { config = ship.getTable('HotacAI') or {}, strikeTargets = ship.getTable('StrikeTargets') }
     local activated = AIModule.state.activated[ship.getGUID()] and 'has activated' or 'has not activated'
     aiSay(string.format('%s: %s; %s this round (round %d).', ship.getName(),
         AiBehaviour.describe(info.config, info.strikeTargets), activated, AIModule.state.round or 1))
+    AIModule.ClearCache()
+    for _, line in ipairs(AIModule.Controller():formationStatus(ship)) do
+        aiSay('    ' .. line)
+    end
 end
 
 -- "ai attack", "ai flee north", "ai escort Shuttle" ... typed in a ship's description
@@ -6206,14 +6254,18 @@ end
 
 EventSub.Register('onLoad', init_event_check)
 
--- This is called each frame
+-- This is called every 0.2 s
 function event_check()
-    -- If description is not blank, try processing it
+    -- Process a ship's description once it's a finished command (see XW_cmd.DescriptionReady)
     for k, obj in pairs(getObjectsWithTag('Ship')) do
-        if obj ~= nil and obj.getDescription() ~= '' then
+        local text = obj ~= nil and obj.getDescription() or ''
+        if XW_cmd.DescriptionReady(text) then
             Wait.frames(
                 function()
-                    XW_cmd.Process(obj, obj.getDescription())
+                    -- Skip it if it changed meanwhile: the next check sees the new text
+                    if obj ~= nil and obj.getDescription() == text then
+                        XW_cmd.Process(obj, text)
+                    end
                 end
                 , 1) -- Waiting a frame to allow Animated Ships to pick up command
         end

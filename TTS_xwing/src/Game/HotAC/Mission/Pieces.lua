@@ -87,6 +87,42 @@ Pieces.AI_SHEETS = {
     ["vt-49"] = "VT-49-Decimator",
 }
 
+--- The Imperial Pilot deck in this mod: the 24-card deck (v2.1 cards) in Shaun Tiernan's HotAC bag,
+--- found by its cards' back (`back`, part of its BackURL). Its cards have no names, so `cards` says
+--- which of the engine's pilots (MissionData.pilotDeck) each one is, by its CardID. It has 4 cards each
+--- of 6 ship types, and none for the VT-49 Decimator or the TIE Advanced v1. Its Lambda Shuttle cards are
+--- the engine's p12-1, p12-2 and p12-3 twice (it has no p12-4), its Bombers p7-3 to p8-4 less p8-1 and
+--- p8-2, and its Interceptors p6-1 to p6-4. Read off the cards' pictures.
+Pieces.IMPERIAL_PILOT_DECK = {
+    back = "1011563432455563489",
+    cards = {
+        { id = 133900, pilot = "t-4a-lambda-class-shuttle-p12-1" },
+        { id = 134000, pilot = "t-4a-lambda-class-shuttle-p12-2" },
+        { id = 155500, pilot = "t-4a-lambda-class-shuttle-p12-3" },
+        { id = 134200, pilot = "t-4a-lambda-class-shuttle-p12-3" },
+        { id = 134300, pilot = "tie-advanced-p9-2" },
+        { id = 134400, pilot = "tie-advanced-p9-1" },
+        { id = 134500, pilot = "tie-advanced-p9-3" },
+        { id = 134600, pilot = "tie-advanced-p9-4" },
+        { id = 134700, pilot = "tie-bomber-p7-3" },
+        { id = 134800, pilot = "tie-bomber-p7-4" },
+        { id = 134900, pilot = "tie-bomber-p8-3" },
+        { id = 135000, pilot = "tie-bomber-p8-4" },
+        { id = 135100, pilot = "tie-defender-p10-1" },
+        { id = 135200, pilot = "tie-defender-p10-2" },
+        { id = 135300, pilot = "tie-defender-p10-3" },
+        { id = 135400, pilot = "tie-defender-p10-4" },
+        { id = 135500, pilot = "tie-interceptor-p6-3" },
+        { id = 135600, pilot = "tie-interceptor-p6-1" },
+        { id = 135700, pilot = "tie-interceptor-p6-4" },
+        { id = 135800, pilot = "tie-interceptor-p6-2" },
+        { id = 135900, pilot = "tie-phantom-p11-1" },
+        { id = 136000, pilot = "tie-phantom-p11-2" },
+        { id = 136100, pilot = "tie-phantom-p11-3" },
+        { id = 136200, pilot = "tie-phantom-p11-4" },
+    },
+}
+
 --- Hull where the HOTAC AI statcard differs from the X-Wing ship (the TIE Advanced v1's card prints 3).
 Pieces.IMPERIAL_HULL = {
     ["tie-advanced-v1"] = 3,

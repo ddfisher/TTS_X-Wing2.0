@@ -84,17 +84,18 @@ function TestDescriptionCommands:test_one_command_per_line_runs_in_order()
 
     lu.assertTrue(check(env, ship))
     lu.assertEquals({ "move(s2)" }, calls)
-    lu.assertEquals("bl1\nu", ship.getDescription())
+    -- what's left ends with Enter, so it doesn't wait to be finished typing
+    lu.assertEquals("bl1\nu\n", ship.getDescription())
 
     -- still moving: the next command waits
     lu.assertFalse(check(env, ship))
     lu.assertEquals({ "move(s2)" }, calls)
-    lu.assertEquals("bl1\nu", ship.getDescription())
+    lu.assertEquals("bl1\nu\n", ship.getDescription())
 
     finishMove(env, ship)
     lu.assertTrue(check(env, ship))
     lu.assertEquals({ "move(s2)", "move(bl1)" }, calls)
-    lu.assertEquals("u", ship.getDescription())
+    lu.assertEquals("u\n", ship.getDescription())
 
     finishMove(env, ship)
     lu.assertTrue(check(env, ship))
@@ -139,6 +140,89 @@ function TestDescriptionCommands:test_setup_marks_a_ship_set_up()
     lu.assertTrue(check(env, ship))
     lu.assertTrue(ship.getVar("finished_setup"))
     lu.assertEquals(1, rebuilt)
+    lu.assertEquals("", ship.getDescription())
+end
+
+-- The table's own check, every 0.2 s, which waits for a command to be finished
+
+local function startChecking(env)
+    TTS.Wait.time(env.event_check, 0.2, -1)
+end
+
+local function wait(seconds)
+    TTS.step(math.floor(seconds * TTS.FPS))
+end
+
+-- Type a description one key at a time, as TTS 2.0 saves it
+local function typeKeys(ship, keys, secondsPerKey)
+    local text = ""
+    for key in keys:gmatch(".") do
+        text = text .. key
+        ship.setDescription(text)
+        wait(secondsPerKey or 0.15)
+    end
+end
+
+function TestDescriptionCommands:test_a_typed_command_waits_for_enter()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    -- "b" and "bl" are rulers, and used to run on the way to "bl1"
+    typeKeys(ship, "bl1")
+    lu.assertEquals({}, calls)
+    typeKeys(ship, "bl1\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)" }, calls)
+    lu.assertEquals("", ship.getDescription())
+end
+
+function TestDescriptionCommands:test_a_pause_while_typing_runs_nothing()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    typeKeys(ship, "tr2", 1.5)
+    lu.assertEquals({}, calls)
+    typeKeys(ship, "tr2t\n")
+    wait(0.5)
+    lu.assertEquals({ "move(tr2t)" }, calls)
+end
+
+function TestDescriptionCommands:test_a_command_issued_by_a_script_runs_at_once()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    ship.setDescription("s1\n") -- as the dials and tokens write them
+    wait(0.25)
+    lu.assertEquals({ "move(s1)" }, calls)
+end
+
+function TestDescriptionCommands:test_a_command_without_enter_never_runs()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    ship.setDescription("s2")
+    wait(10)
+    lu.assertEquals({}, calls)
+    lu.assertEquals("s2", ship.getDescription())
+    ship.setDescription("s2\n")
+    wait(0.25)
+    lu.assertEquals({ "move(s2)" }, calls)
+end
+
+function TestDescriptionCommands:test_a_note_is_left_alone_after_enter()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    typeKeys(ship, "shields down\n", 0.05)
+    wait(3)
+    lu.assertEquals({}, calls)
+    lu.assertEquals("shields down\n", ship.getDescription())
+end
+
+function TestDescriptionCommands:test_queued_commands_run_as_each_move_ends()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    ship.setDescription("s2\nbl1\n")
+    wait(0.25)
+    lu.assertEquals({ "move(s2)" }, calls)
+    finishMove(env, ship)
+    wait(0.25)
+    lu.assertEquals({ "move(s2)", "move(bl1)" }, calls)
     lu.assertEquals("", ship.getDescription())
 end
 

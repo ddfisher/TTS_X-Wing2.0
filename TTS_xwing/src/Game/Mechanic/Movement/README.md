@@ -8,7 +8,9 @@ feed the same pipeline.
 
 ## 1) Poll loop → Command Dispatch
 
-Every tick (in `Global.lua`), all `Ship` objects are scanned. If a ship’s Description is non-empty, we call:
+Every 0.2 s (`event_check` in `Global.lua`), all `Ship` objects are scanned. A Description is processed once it ends
+with a line break: the player pressed Enter, and scripts end their commands with `"\n"`. TTS 2.0 saves the Description
+with every key typed, so processing it as soon as it changed ran half-typed commands. When it is finished, we call:
 
 `XW_cmd.Process(ship, description)`
 
