@@ -11,8 +11,10 @@
 
     Ships are spawned by the Data Pad's spawn list and the mod's Spawner, at a staging
     spot off the board (north for the Empire, south for allies), then moved into place
-    and locked. Imperial AI ships get no pilot card or dial: the first ship of each type
-    to arrive puts that type's AI sheet out north of the board instead. Allied ships,
+    and locked. Imperial AI ships get no X-Wing pilot card or dial: the first ship of each
+    type to arrive puts that type's AI sheet out north of the board instead, with the HOTAC
+    Imperial Pilot card the type flies this mission (one for the whole mission, drawn at
+    random from the deck in Shaun Tiernan's HotAC bag) face up under it. Allied ships,
     flown by the players, keep theirs. The plan is saved with the game.
 
     In the missions with a draw bag of number tokens (MissionDraws), the pieces the players
@@ -57,6 +59,9 @@ MissionSetup.AI_SHEETS_BAG_GUID = "0c4ffb"
 MissionSetup.AI_SHEETS_BAG_NAME = "Imperial AI Sheets"
 MissionSetup.AI_SHEET_URL = "https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/Items/aisheets/"
 MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 9, rotY = 180, scale = 3 }
+--- Where the Imperial Pilot card a ship type flies is put out: face up under its AI sheet (at the sheet's x),
+--- between the sheets and the Turn Tracker
+MissionSetup.PILOT_CARD_AT = { z = 30.3, rotY = 180 }
 --- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page, with a
 --- second copy to its right at the next page (a mission takes two): the PDF (by its URL), where it's
 --- put out, and its page index for a printed page number (the PDF's first page is p1)
@@ -88,6 +93,7 @@ local state = {
     layout = nil,   -- { obstacles = {...}, pieces = {...} } as placed (engine frame)
     staging = {},   -- next staging spot per side { x, z }
     sheets = {},    -- the AI sheets out on the table, by AI card (ship type)
+    pilotCards = {}, -- the Imperial Pilot cards out on the table, by AI card (ship type)
     menus = {},     -- the pieces given right-click items for the mission's draws, by GUID
     busy = false,
 }
@@ -687,6 +693,95 @@ local function showSheets(deployed)
     end
 end
 
+--- The saved-object table of the Imperial Pilot deck (Pieces.IMPERIAL_PILOT_DECK): a deck on the table, else
+--- one in a bag (Shaun Tiernan's HotAC bag has it). nil if there's none.
+function MissionSetup.pilotDeckData()
+    local back = Pieces.IMPERIAL_PILOT_DECK.back
+    local function isDeck(d)
+        if d.Name ~= "Deck" and d.Name ~= "DeckCustom" then return false end
+        for _, cd in pairs(d.CustomDeck or {}) do
+            if tostring(cd.BackURL or ""):find(back, 1, true) then return true end
+        end
+        return false
+    end
+    local function search(list)
+        for _, d in ipairs(list or {}) do
+            if isDeck(d) then return d end
+            local found = search(d.ContainedObjects)
+            if found then return found end
+        end
+        return nil
+    end
+    local bags = {}
+    for _, obj in ipairs(getAllObjects()) do
+        local kind = obj.type or obj.tag
+        if kind == "Deck" then
+            local d = obj.getData() or {}
+            if isDeck(d) then return d end
+        elseif kind == "Bag" or kind == "Infinite" then
+            bags[#bags + 1] = obj
+        end
+    end
+    for _, bag in ipairs(bags) do
+        local found = search((bag.getData() or {}).ContainedObjects)
+        if found then return found end
+    end
+    return nil
+end
+
+--- The cards of Pieces.IMPERIAL_PILOT_DECK that the deck has (as MissionPlan.new takes them), or nil if
+--- there's no deck.
+function MissionSetup.tableCards()
+    local deck = MissionSetup.pilotDeckData()
+    if deck == nil then return nil end
+    local has = {}
+    for _, c in ipairs(deck.ContainedObjects or {}) do
+        if c.CardID then has[c.CardID] = true end
+    end
+    local out = {}
+    for _, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
+        if has[c.id] then out[#out + 1] = c end
+    end
+    return out
+end
+
+--- Puts out the Imperial Pilot card of each ship type in a squad that flies one from the deck and hasn't it
+--- out yet: a copy of the deck's card, face up under that type's AI sheet.
+local function showPilotCards(deployed)
+    local deck = nil
+    local d = MissionSetup.data()
+    for _, s in ipairs(deployed.ships) do
+        local out = state.pilotCards[s.card]
+        if s.pilotCardId and not s.noCard and not (out and getObjectFromGUID(out)) then
+            deck = deck or MissionSetup.pilotDeckData()
+            if deck == nil then
+                say("HOTAC: the Imperial Pilot deck isn't on the table or in a bag, so its cards can't be put out.", COLOR.warn)
+                return
+            end
+            local cardData = nil
+            for _, c in ipairs(deck.ContainedObjects or {}) do
+                if c.CardID == s.pilotCardId then cardData = c end
+            end
+            if cardData then
+                local sheet = state.sheets[s.card] and getObjectFromGUID(state.sheets[s.card])
+                local x = sheet and sheet.getPosition().x or MissionSetup.SHEETS_AT.x
+                local at = MissionSetup.PILOT_CARD_AT
+                local obj = spawnObjectData({ data = cardData, position = { x, 1.05, at.z }, rotation = { 0, at.rotY, 0 } })
+                tagged(obj)
+                local ai = nil
+                for _, c in ipairs(d.aiCards or {}) do
+                    if c.id == s.card then ai = c end
+                end
+                local name = ai and ai.name or s.card
+                obj.setName(name .. " pilot card")
+                obj.setDescription("Every " .. name .. " flies this card this mission.")
+                obj.setLock(true)
+                state.pilotCards[s.card] = obj.getGUID()
+            end
+        end
+    end
+end
+
 --- Makes a ship an AI ship with its HOTAC orders (Global SetHotacAI where the AI has it).
 local function enableAI(ship, config)
     if type(SetHotacAI) == "function" then
@@ -768,6 +863,7 @@ local function spawnSquad(deployed)
         end
     end
     guarded("putting out the AI sheets", showSheets, deployed)
+    guarded("putting out the Imperial Pilot cards", showPilotCards, deployed)
     local sq = MissionPlan.squad(state.plan, deployed.name)
     if deployed.at then
         say(deployed.name .. " arrives at " .. deployed.vector .. ":", COLOR.imperial)
@@ -1115,6 +1211,7 @@ local function clearTable()
     for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do obj.destruct() end
     state.staging = {}
     state.sheets = {}
+    state.pilotCards = {}
 end
 
 function MissionSetup.setUp(missionId)
@@ -1133,10 +1230,14 @@ function MissionSetup.setUp(missionId)
             rebelInit = rebelInit,
             seed = deps.seed(),
             rebels = rebels,
+            tableCards = MissionSetup.tableCards(),
         })
         state.plan = plan
         state.layout = { obstacles = {}, pieces = {} }
         guarded("announcing the mission", announce, plan, d, how)
+        if plan.tableCards == nil and next(plan.typeCards or {}) ~= nil then
+            say("HOTAC: the Imperial Pilot deck isn't on the table or in a bag; the ships fly cards drawn from the rules' list, and none are put out.", COLOR.warn)
+        end
         local m = MissionPlan.missionById(d, plan.mission)
         if m.page and not guarded("opening the Mission Pack", MissionSetup.openMissionPack, m.page) then
             say("HOTAC: the Mission Pack PDF isn't on the table or in a bag; the mission is on its page " .. m.page .. ".", COLOR.warn)
@@ -1680,6 +1781,7 @@ function MissionSetup.save()
         layout = state.layout,
         staging = state.staging,
         sheets = state.sheets,
+        pilotCards = state.pilotCards,
     }
 end
 
@@ -1689,6 +1791,7 @@ function MissionSetup.restore(saved)
     state.layout = saved.layout
     state.staging = saved.staging or {}
     state.sheets = saved.sheets or {}
+    state.pilotCards = saved.pilotCards or {}
     state.menus = {}
     if state.plan then
         state.plan.deployed = state.plan.deployed or {}
