@@ -151,6 +151,15 @@ local ShipProxyModule = require("Ship.ShipProxy")
 -- Ship verification
 local ShipVerification = require("Ship.ShipVerification")
 
+-- Ship customizer: a ship's "Spawn Customizer" menu item asks Global to put one down, so the ship's
+-- own script never sets scripts (see Ship/CustomizerSpawn.lua)
+local CustomizerSpawn = require("Ship.CustomizerSpawn")
+function SpawnShipCustomizer(args)
+    if args and args.ship and not args.ship.isDestroyed() then
+        CustomizerSpawn.spawn(args.ship)
+    end
+end
+
 -- ContextGui
 local ContextGui = require("Player.ContextGui")
 
@@ -361,14 +370,330 @@ XW_cmd.ProcessLines = function(obj, lines)
     return true
 end
 
--- When a ship's description is read as a command
+-- DESCRIPTION BOX
 -- TTS 2.0 saves the description with every key typed, so reading it as soon as it
 -- changed ran half-typed commands: typing "bl1" toggled the "b" and "bl" rulers
 -- before the bank. A command now runs only once it ends with a line break: type
 -- it, then press Enter. Scripts that issue commands (dials, tokens, menus,
 -- hotkeys) end theirs with "\n" too.
-XW_cmd.DescriptionReady = function(text)
-    return text:find("\n%s*$") ~= nil
+--
+-- While a ship stays selected, TTS 2.0 keeps showing what was typed in its description
+-- box, even after the script clears the description, and the next key typed saves the
+-- whole box again. So typing "bl1", Enter, "s2", Enter used to run bl1 a second time.
+-- The table now keeps track of each ship's box, line by line (XW_cmd.Box[guid]):
+--  - 'ran': it has run, and won't again.
+--  - 'wait': Enter finished it, and it runs when the ship is free, one line per move.
+--  - 'held': a line edited in place, which no Enter finished. Changing "bl1" to "br1"
+--    passes through "bl" and "b", which are rulers, so edits don't run. To run another
+--    command, type it on a new line.
+-- A key typed in the box adds text or takes text away, so a change that does one or the
+-- other is read as typed: its lines are matched to the box's last text by their text, in
+-- order, so deleting a line runs nothing, and only lines that Enter added are new.
+-- Taking the Enter off a line that ran and pressing Enter again runs it again.
+-- Any other change (text replaced by other text, or the very text the box shows) was
+-- written by a script: a dial, token, hotkey or menu. Its lines all run, and the box is
+-- taken to still show what was typed, so the next key typed doesn't run them again.
+-- One case is read wrongly: a script writing a command that the box's text gives by
+-- deleting lines from its start or end (the box shows "s2", "q" and a dial writes "s2")
+-- reads as a deletion, so nothing runs. Using the dial again runs it.
+-- The description itself keeps only the lines waiting, notes, and a line still being
+-- typed, so that's all the box shows once the ship is deselected. Then the box starts
+-- afresh. If the deselect wasn't seen, the first key typed in a fresh box (one key away
+-- from the description, not from the box the table knew) starts it afresh too.
+XW_cmd.Box = {}
+
+-- A description's finished lines (each ended by a line break), trimmed, blank ones left
+-- out, and the text after the last line break (a line still being typed)
+XW_cmd.BoxLines = function(text)
+    local lines = {}
+    local partial = text
+    for line, rest in text:gmatch("([^\n]*)\n()") do
+        line = line:match("^%s*(.-)%s*$")
+        if line ~= "" then
+            table.insert(lines, line)
+        end
+        partial = text:sub(rest)
+    end
+    if partial:match("^%s*$") then
+        partial = ""
+    end
+    return lines, partial
+end
+
+-- Match new lines to old ones, keeping their order: the longest common subsequence,
+-- earliest lines first. Returns { [index in new] = index in old }
+XW_cmd.MatchLines = function(old, new)
+    local n, m = #old, #new
+    local len = {}
+    for i = n + 1, 1, -1 do
+        len[i] = {}
+        for j = m + 1, 1, -1 do
+            if i > n or j > m then
+                len[i][j] = 0
+            elseif old[i] == new[j] then
+                len[i][j] = len[i + 1][j + 1] + 1
+            else
+                len[i][j] = math.max(len[i + 1][j], len[i][j + 1])
+            end
+        end
+    end
+    local matched = {}
+    local i, j = 1, 1
+    while i <= n and j <= m do
+        if old[i] == new[j] and len[i][j] == len[i + 1][j + 1] + 1 then
+            matched[j] = i
+            i, j = i + 1, j + 1
+        elseif len[i + 1][j] >= len[i][j + 1] then
+            i = i + 1
+        else
+            j = j + 1
+        end
+    end
+    return matched
+end
+
+-- What changed from old text to new: the text taken out, the text put in its place, and
+-- how much text before them stayed the same
+XW_cmd.TextChange = function(old, new)
+    local p = 0
+    local most = math.min(#old, #new)
+    while p < most and old:byte(p + 1) == new:byte(p + 1) do
+        p = p + 1
+    end
+    local s = 0
+    while s < most - p and old:byte(#old - s) == new:byte(#new - s) do
+        s = s + 1
+    end
+    return old:sub(p + 1, #old - s), new:sub(p + 1, #new - s), p
+end
+
+-- Could typing in the box give new text? Keys, a paste, Backspace and Delete add or take
+-- away text. The table reads the description every 0.2 s, so it can see a few keys at
+-- once: a few characters replaced inside a line still being typed, or one edited or
+-- waiting (not one that ran), were typed too.
+XW_cmd.IsTyped = function(box, new)
+    local old = box.text
+    if old == new then
+        return false
+    end
+    local removed, inserted, same = XW_cmd.TextChange(old, new)
+    if removed == "" or inserted == "" then
+        return true
+    end
+    if removed:find("\n") then
+        return false
+    end
+    -- Find the old line the change is in: count the finished, non-blank lines up to it
+    local index, from = 0, 1
+    while true do
+        local stop = old:find("\n", from, true)
+        if stop == nil then
+            return true -- the line still being typed
+        end
+        local line = old:sub(from, stop - 1):match("^%s*(.-)%s*$")
+        if line ~= "" then
+            index = index + 1
+        end
+        if stop > same then
+            if line == "" then
+                return true
+            end
+            -- A script's command replaces a whole line; keys between two checks change a few
+            -- characters of it
+            if #removed >= #line or #removed + #inserted > 3 then
+                return false
+            end
+            return box.state[index] ~= 'ran'
+        end
+        from = stop + 1
+    end
+end
+
+-- Is new text one key away from old text?
+XW_cmd.IsOneKey = function(old, new)
+    local removed, inserted = XW_cmd.TextChange(old, new)
+    return #removed + #inserted == 1
+end
+
+-- Read text typed in a box
+XW_cmd.ReadTyped = function(box, text)
+    local lines, partial = XW_cmd.BoxLines(text)
+    local matched = XW_cmd.MatchLines(box.lines, lines)
+    local state, new = {}, {}
+    for j = 1, #lines do
+        if matched[j] then
+            state[j] = box.state[matched[j]]
+        else
+            table.insert(new, j)
+        end
+    end
+    -- How many lines Enter added. Lines new to the box beyond that were edited in place.
+    local added = math.max(0, #lines - #box.lines)
+    for k, j in ipairs(new) do
+        state[j] = (k > #new - added) and 'wait' or 'held'
+    end
+    box.lines, box.state, box.partial, box.text = lines, state, partial, text
+end
+
+-- Read new text from a ship's box (typed in it, or written by a script)
+XW_cmd.ReadBox = function(box, text)
+    if XW_cmd.IsTyped(box, text) then
+        XW_cmd.ReadTyped(box, text)
+    elseif box.last ~= nil and XW_cmd.IsOneKey(box.last, text) then
+        -- A key typed in a box opened afresh, which showed the description
+        local lines, partial = XW_cmd.BoxLines(box.last)
+        local state = {}
+        for i = 1, #lines do
+            state[i] = 'wait'
+        end
+        box.lines, box.state, box.partial, box.text = lines, state, partial, box.last
+        box.script = nil
+        XW_cmd.ReadTyped(box, text)
+    elseif select(2, XW_cmd.BoxLines(text)) ~= "" then
+        -- A line still being typed: no script writes that (theirs end with a line break), so
+        -- these are keys typed in a box the table lost track of (a fresh box, a select-all
+        -- and several keys between two checks). Start the box afresh from it: lines that
+        -- were waiting in the description still wait, and the rest don't run.
+        local lines, partial = XW_cmd.BoxLines(text)
+        local matched = XW_cmd.MatchLines(XW_cmd.BoxLines(box.last or ""), lines)
+        local state = {}
+        for j = 1, #lines do
+            state[j] = matched[j] and 'wait' or 'held'
+        end
+        box.lines, box.state, box.partial, box.text = lines, state, partial, text
+        box.script = nil
+    else
+        -- Written by a script, in place of the description: lines typed that were still
+        -- waiting are dropped, as before. The box still shows what was typed.
+        for i = 1, #box.lines do
+            if box.state[i] == 'wait' and XW_cmd.CheckCommand(box.lines[i]) ~= nil then
+                box.state[i] = 'held'
+            end
+        end
+        local lines = XW_cmd.BoxLines(text)
+        local state = {}
+        for i = 1, #lines do
+            state[i] = 'wait'
+        end
+        box.script = { lines = lines, state = state }
+    end
+end
+
+-- Leave in the description only the lines waiting, notes, and a line still being typed
+XW_cmd.TidyBox = function(obj, box)
+    local tidy = false
+    local rest = ""
+    for i, line in ipairs(box.lines) do
+        local state = box.state[i]
+        -- A note (not a command) edited in place is kept as it is
+        if state == 'wait' or (state == 'held' and XW_cmd.CheckCommand(line) == nil) then
+            rest = rest .. line .. "\n"
+        else
+            tidy = true
+        end
+    end
+    if box.script ~= nil then
+        tidy = true
+        local waiting = false
+        for i, line in ipairs(box.script.lines) do
+            if box.script.state[i] == 'wait' then
+                rest = rest .. line .. "\n"
+                waiting = true
+            end
+        end
+        if not waiting then
+            box.script = nil
+        end
+    end
+    if not tidy then
+        return
+    end
+    rest = rest .. box.partial
+    if obj.getDescription() ~= rest then
+        obj.setDescription(rest)
+    end
+    box.wrote = rest
+end
+
+-- The next line to run of some lines, if every line waiting is a command (else they're a
+-- note, left alone)
+XW_cmd.NextLine = function(lines, state)
+    local next = nil
+    for i, line in ipairs(lines) do
+        if state[i] == 'wait' then
+            if XW_cmd.CheckCommand(line) == nil then
+                return nil
+            end
+            next = next or i
+        end
+    end
+    return next
+end
+
+-- The box's next line to run, if any: { script = true if a script wrote it, i = its index }
+XW_cmd.NextBoxLine = function(box)
+    local i = XW_cmd.NextLine(box.lines, box.state)
+    if i ~= nil then
+        return { script = false, i = i }
+    end
+    if box.script ~= nil then
+        i = XW_cmd.NextLine(box.script.lines, box.script.state)
+        if i ~= nil then
+            return { script = true, i = i }
+        end
+    end
+    return nil
+end
+
+-- Every 0.2 s: read a ship's description, and say which of its box's lines to run next,
+-- if any
+XW_cmd.CheckDescription = function(obj)
+    local guid = obj.getGUID()
+    local text = obj.getDescription()
+    local box = XW_cmd.Box[guid]
+    if box == nil then
+        if not text:find("\n") then
+            return nil -- nothing finished
+        end
+        box = { lines = {}, state = {}, partial = "", text = "" }
+        XW_cmd.Box[guid] = box
+    end
+    if text ~= box.wrote and text ~= box.last then
+        XW_cmd.ReadBox(box, text)
+        XW_cmd.TidyBox(obj, box)
+    end
+    box.last = obj.getDescription()
+
+    -- The box closes when the ship is deselected, and shows the description when it opens
+    -- again: start afresh from that
+    if #getSelectingPlayers(obj) > 0 then
+        box.selected = true
+    elseif box.selected then
+        XW_cmd.Box[guid] = nil
+        return XW_cmd.CheckDescription(obj)
+    end
+
+    return XW_cmd.NextBoxLine(box)
+end
+
+-- Run a line of a ship's box (as NextBoxLine gave it), if its description is still what
+-- the check saw
+XW_cmd.RunBoxLine = function(obj, line, text)
+    local box = XW_cmd.Box[obj.getGUID()]
+    if box == nil or obj.getDescription() ~= text then
+        return false -- it changed meanwhile: the next check sees the new text
+    end
+    local part = line.script and box.script or box
+    if part == nil or part.state[line.i] ~= 'wait' then
+        return false
+    end
+    if not XW_cmd.Process(obj, part.lines[line.i]) then
+        return false
+    end
+    part.state[line.i] = 'ran'
+    XW_cmd.TidyBox(obj, box)
+    box.last = obj.getDescription()
+    return true
 end
 
 -- Process provided command on a provided object
@@ -6256,15 +6581,15 @@ EventSub.Register('onLoad', init_event_check)
 
 -- This is called every 0.2 s
 function event_check()
-    -- Process a ship's description once it's a finished command (see XW_cmd.DescriptionReady)
+    -- Run a ship's description, a line at a time, once Enter ends each line (see XW_cmd.Box)
     for k, obj in pairs(getObjectsWithTag('Ship')) do
-        local text = obj ~= nil and obj.getDescription() or ''
-        if XW_cmd.DescriptionReady(text) then
+        local line = obj ~= nil and XW_cmd.CheckDescription(obj) or nil
+        if line ~= nil then
+            local text = obj.getDescription()
             Wait.frames(
                 function()
-                    -- Skip it if it changed meanwhile: the next check sees the new text
-                    if obj ~= nil and obj.getDescription() == text then
-                        XW_cmd.Process(obj, text)
+                    if obj ~= nil then
+                        XW_cmd.RunBoxLine(obj, line, text)
                     end
                 end
                 , 1) -- Waiting a frame to allow Animated Ships to pick up command
@@ -6285,6 +6610,7 @@ end
 
 -- When something is destroyed, it is called as an argument here (with 1 more frame to live)
 function onObjectDestroyed(dying_object)
+    XW_cmd.Box[dying_object.getGUID()] = nil
     -- Handle history delete and emergency restore saving
     MoveModule.onObjectDestroyed(dying_object)
     -- Handle killing rulers

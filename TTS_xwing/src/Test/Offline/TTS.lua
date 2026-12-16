@@ -459,6 +459,15 @@ function O.setPositionSmooth(o, p) o.position = vec(p); return true end
 function O.getRotation(o) return o.rotation:copy() end
 function O.setRotation(o, r) o.rotation = vec(r); return true end
 function O.setRotationSmooth(o, r) o.rotation = vec(r); return true end
+-- (turned about y only, as pieces on the table are; Unity's left-handed axes)
+function O.getTransformRight(o)
+    local a = math.rad(o.rotation.y)
+    return vec(math.cos(a), 0, -math.sin(a))
+end
+function O.getTransformForward(o)
+    local a = math.rad(o.rotation.y)
+    return vec(math.sin(a), 0, math.cos(a))
+end
 function O.getScale(o) return o.scale:copy() end
 function O.setScale(o, s) o.scale = vec(s); return true end
 function O.isSmoothMoving(o) return false end

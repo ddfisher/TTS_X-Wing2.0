@@ -764,6 +764,12 @@ function MissionSetup.pilotDeckData()
             bags[#bags + 1] = obj
         end
     end
+    -- the HotAC bags first: the deck is in one, and the other bags can be big to read
+    local function hotac(bag) return tostring(bag.getName()):find("HotAC", 1, true) ~= nil end
+    local ordered = {}
+    for _, bag in ipairs(bags) do if hotac(bag) then ordered[#ordered + 1] = bag end end
+    for _, bag in ipairs(bags) do if not hotac(bag) then ordered[#ordered + 1] = bag end end
+    bags = ordered
     for _, bag in ipairs(bags) do
         local found = search((bag.getData() or {}).ContainedObjects)
         if found then return found end
@@ -787,8 +793,32 @@ function MissionSetup.tableCards()
     return out
 end
 
+--- What a card of the Imperial Pilot deck shows, for a copy put out on its own: its CustomDeck entry
+--- ({ FaceURL, BackURL, ... }), or nil. TTS shows a card in a deck by the deck's entry for its CardID's
+--- deck number (CardID // 100), so that comes first; the card's own entries are the fallback. In the save
+--- a card's own key isn't its CardID's deck number (card 133900 carries 1330), and TTS can hand
+--- CustomDeck's keys to Lua as numbers or as strings, so both are tried.
+function MissionSetup.pilotCardFace(deck, cardData)
+    local id = tonumber(cardData.CardID)
+    local key = id and math.floor(id / 100)
+    local function usable(face)
+        return type(face) == "table" and type(face.FaceURL) == "string" and face.FaceURL ~= "" and face or nil
+    end
+    local function entry(custom)
+        if type(custom) ~= "table" or key == nil then return nil end
+        return usable(custom[key]) or usable(custom[tostring(key)])
+    end
+    local face = entry(deck and deck.CustomDeck) or entry(cardData.CustomDeck)
+    if face == nil and type(cardData.CustomDeck) == "table" then
+        for _, f in pairs(cardData.CustomDeck) do face = face or usable(f) end
+    end
+    return face
+end
+
 --- Puts out the Imperial Pilot card of each ship type in a squad that flies one from the deck and hasn't it
---- out yet: a copy of the deck's card, face up under that type's AI sheet.
+--- out yet: a new card with that card's face, face up under that type's AI sheet. (A new card, not a copy of
+--- the deck's card data: in the save, each card's own CustomDeck entry has its picture under the wrong key,
+--- and TTS looks the picture up by CardID // 100, so a copy came out blank.)
 local function showPilotCards(deployed)
     local deck = nil
     local d = MissionSetup.data()
@@ -802,31 +832,33 @@ local function showPilotCards(deployed)
             end
             local cardData = nil
             for _, c in ipairs(deck.ContainedObjects or {}) do
-                if c.CardID == s.pilotCardId then cardData = c end
+                if tonumber(c.CardID) == tonumber(s.pilotCardId) then cardData = c end
             end
-            if cardData then
-                -- In the save, a card's own CustomDeck key can differ from its CardID's deck number (card
-                -- 133900 carries "1330"), so a lone copy would find no face. Give it the deck's entry for it.
-                local key = tostring(math.floor(cardData.CardID / 100))
-                local face = deck.CustomDeck and deck.CustomDeck[key]
-                if face and not (cardData.CustomDeck and cardData.CustomDeck[key]) then
-                    local copy = {}
-                    for k, v in pairs(cardData) do copy[k] = v end
-                    copy.CustomDeck = { [key] = face }
-                    cardData = copy
-                end
+            local face = cardData and MissionSetup.pilotCardFace(deck, cardData)
+            local ai = nil
+            for _, c in ipairs(d.aiCards or {}) do
+                if c.id == s.card then ai = c end
+            end
+            local name = ai and ai.name or s.card
+            if face == nil then
+                say("HOTAC: can't find the picture of the " .. name .. "'s Imperial Pilot card (" .. tostring(s.pilotCardId) .. ") in the deck.", COLOR.warn)
+            else
                 local sheet = state.sheets[s.card] and getObjectFromGUID(state.sheets[s.card])
                 local x = sheet and sheet.getPosition().x or MissionSetup.SHEETS_AT.x
                 local at = MissionSetup.PILOT_CARD_AT
-                local obj = spawnObjectData({ data = cardData, position = { x, 1.05, at.z }, rotation = { 0, at.rotY, 0 } })
+                local t = cardData.Transform or {}
+                local obj = spawnObject({
+                    type = "CardCustom",
+                    position = { x, 1.05, at.z },
+                    rotation = { 0, at.rotY, 0 },
+                    scale = { t.scaleX or 1, t.scaleY or 1, t.scaleZ or 1 },
+                    sound = false,
+                })
+                obj.setCustomObject({ face = face.FaceURL, back = face.BackURL or face.FaceURL })
                 tagged(obj)
-                local ai = nil
-                for _, c in ipairs(d.aiCards or {}) do
-                    if c.id == s.card then ai = c end
-                end
-                local name = ai and ai.name or s.card
                 obj.setName(name .. " pilot card")
                 obj.setDescription("Every " .. name .. " flies this card this mission.")
+                obj.setGMNotes("HOTAC Imperial Pilot card " .. tostring(s.pilotCardId))
                 obj.setLock(true)
                 state.pilotCards[s.card] = obj.getGUID()
             end
