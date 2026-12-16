@@ -226,4 +226,258 @@ function TestDescriptionCommands:test_queued_commands_run_as_each_move_ends()
     lu.assertEquals("", ship.getDescription())
 end
 
-return { TestDescriptionCommands = TestDescriptionCommands }
+-- The description box. While a ship stays selected, TTS 2.0 keeps showing what was typed in
+-- its box after the table clears the description, and each key typed saves the whole box.
+
+local function select(env, selected)
+    env.getSelectingPlayers = function() return selected and { "White" } or {} end
+end
+
+-- Opening the box shows the description
+local function openBox(ship)
+    return { text = ship.getDescription() }
+end
+
+-- Type in the box, a key at a time ("<" is Backspace); each key saves the whole box
+local function typeInBox(box, ship, keys, secondsPerKey)
+    for key in keys:gmatch(".") do
+        if key == "<" then
+            box.text = box.text:sub(1, -2)
+        else
+            box.text = box.text .. key
+        end
+        ship.setDescription(box.text)
+        wait(secondsPerKey or 0.15)
+    end
+end
+
+-- Change the box's text in steps, as editing it in place does
+local function editBox(box, ship, ...)
+    for _, text in ipairs({ ... }) do
+        box.text = text
+        ship.setDescription(text)
+        wait(0.15)
+    end
+end
+
+local TestDescriptionBox = {}
+
+function TestDescriptionBox:test_typing_a_second_line_doesnt_run_the_first_again()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)" }, calls)
+    lu.assertEquals("", ship.getDescription())
+    finishMove(env, ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+    finishMove(env, ship)
+    typeInBox(box, ship, "br1\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)", "move(br1)" }, calls)
+    lu.assertEquals("", ship.getDescription())
+end
+
+function TestDescriptionBox:test_lines_typed_during_a_move_wait_their_turn()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    typeInBox(box, ship, "s2\n")
+    typeInBox(box, ship, "br1\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)" }, calls)
+    -- the description keeps only what hasn't run
+    lu.assertEquals("s2\nbr1\n", ship.getDescription())
+    finishMove(env, ship)
+    wait(0.25)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+    finishMove(env, ship)
+    wait(0.25)
+    lu.assertEquals({ "move(bl1)", "move(s2)", "move(br1)" }, calls)
+    finishMove(env, ship)
+    wait(1)
+    lu.assertEquals(3, #calls)
+    lu.assertEquals("", ship.getDescription())
+end
+
+function TestDescriptionBox:test_deleting_a_line_runs_nothing()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.25)
+    finishMove(env, ship)
+    editBox(box, ship, "s2\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+    typeInBox(box, ship, "br1\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)", "move(br1)" }, calls)
+end
+
+function TestDescriptionBox:test_editing_a_line_that_ran_runs_nothing()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.25)
+    finishMove(env, ship)
+    -- "bl" and "b" are rulers
+    editBox(box, ship, "bl\ns2\n", "b\ns2\n", "br\ns2\n", "br1\ns2\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+    lu.assertEquals("", ship.getDescription())
+    -- a new line still runs
+    typeInBox(box, ship, "k0\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)", "move(k0)" }, calls)
+end
+
+function TestDescriptionBox:test_pressing_enter_again_on_a_line_runs_it_again()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "q\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "<")
+    wait(0.25)
+    typeInBox(box, ship, "\n")
+    wait(0.5)
+    lu.assertEquals({ "undo", "undo" }, calls)
+end
+
+function TestDescriptionBox:test_blank_lines_run_nothing_again()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "\n\n")
+    wait(0.5)
+    lu.assertEquals({ "move(s2)" }, calls)
+end
+
+function TestDescriptionBox:test_a_new_box_after_deselecting_runs_the_same_command()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    select(env, false)
+    wait(0.5)
+    select(env, true)
+    box = openBox(ship)
+    lu.assertEquals("", box.text)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(bl1)" }, calls)
+end
+
+function TestDescriptionBox:test_a_line_being_typed_is_kept_after_deselecting()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "s")
+    wait(0.25)
+    lu.assertEquals("s", ship.getDescription())
+    select(env, false)
+    wait(0.5)
+    select(env, true)
+    box = openBox(ship)
+    lu.assertEquals("s", box.text)
+    typeInBox(box, ship, "2\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+end
+
+function TestDescriptionBox:test_lines_waiting_still_run_after_deselecting()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    typeInBox(box, ship, "s2\n")
+    select(env, false)
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)" }, calls)
+    lu.assertEquals("s2\n", ship.getDescription())
+    finishMove(env, ship)
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+    lu.assertEquals("", ship.getDescription())
+end
+
+function TestDescriptionBox:test_a_script_command_runs_while_the_ship_is_selected()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.25)
+    finishMove(env, ship)
+    ship.setDescription("s2\n") -- a dial with the same move
+    wait(0.5)
+    finishMove(env, ship)
+    ship.setDescription("q\n") -- a hotkey or token
+    wait(0.5)
+    lu.assertEquals({ "move(s2)", "move(s2)", "undo" }, calls)
+end
+
+function TestDescriptionBox:test_a_note_after_a_command_is_left_alone()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "shields down\n", 0.05)
+    wait(1)
+    lu.assertEquals({ "move(s2)" }, calls)
+    lu.assertEquals("shields down\n", ship.getDescription())
+end
+
+function TestDescriptionBox:test_lines_that_ran_dont_run_again_even_if_selection_isnt_seen()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+end
+
+function TestDescriptionBox:test_match_lines_keeps_order()
+    local env = TTS.loadGlobal("Global")
+    lu.assertEquals({ [1] = 2 }, env.XW_cmd.MatchLines({ "bl1", "s2" }, { "s2", "br1" }))
+    lu.assertEquals({ [1] = 1, [3] = 2 }, env.XW_cmd.MatchLines({ "s2", "s2" }, { "s2", "k0", "s2" }))
+    lu.assertEquals({ [1] = 1 }, env.XW_cmd.MatchLines({ "s2" }, { "s2", "s2" }))
+end
+
+return { TestDescriptionCommands = TestDescriptionCommands, TestDescriptionBox = TestDescriptionBox }
