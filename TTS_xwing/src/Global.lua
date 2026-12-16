@@ -469,8 +469,8 @@ end
 
 -- Could typing in the box give new text? Keys, a paste, Backspace and Delete add or take
 -- away text. The table reads the description every 0.2 s, so it can see a few keys at
--- once: text replaced inside a line still being typed, or one edited or waiting (not one
--- that ran), was typed too.
+-- once: a few characters replaced inside a line still being typed, or one edited or
+-- waiting (not one that ran), were typed too.
 XW_cmd.IsTyped = function(box, new)
     local old = box.text
     if old == new then
@@ -497,6 +497,11 @@ XW_cmd.IsTyped = function(box, new)
         if stop > same then
             if line == "" then
                 return true
+            end
+            -- A script's command replaces a whole line; keys between two checks change a few
+            -- characters of it
+            if #removed >= #line or #removed + #inserted > 3 then
+                return false
             end
             return box.state[index] ~= 'ran'
         end
@@ -544,6 +549,19 @@ XW_cmd.ReadBox = function(box, text)
         box.lines, box.state, box.partial, box.text = lines, state, partial, box.last
         box.script = nil
         XW_cmd.ReadTyped(box, text)
+    elseif select(2, XW_cmd.BoxLines(text)) ~= "" then
+        -- A line still being typed: no script writes that (theirs end with a line break), so
+        -- these are keys typed in a box the table lost track of (a fresh box, a select-all
+        -- and several keys between two checks). Start the box afresh from it: lines that
+        -- were waiting in the description still wait, and the rest don't run.
+        local lines, partial = XW_cmd.BoxLines(text)
+        local matched = XW_cmd.MatchLines(XW_cmd.BoxLines(box.last or ""), lines)
+        local state = {}
+        for j = 1, #lines do
+            state[j] = matched[j] and 'wait' or 'held'
+        end
+        box.lines, box.state, box.partial, box.text = lines, state, partial, text
+        box.script = nil
     else
         -- Written by a script, in place of the description: lines typed that were still
         -- waiting are dropped, as before. The box still shows what was typed.

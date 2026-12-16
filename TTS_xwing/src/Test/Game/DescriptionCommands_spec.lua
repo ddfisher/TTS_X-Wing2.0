@@ -596,6 +596,71 @@ function TestDescriptionBox:test_fast_typing_with_corrections_runs_each_line_onc
     lu.assertEquals({ "move(bl1)", "move(s2)", "move(k0)", "move(br1)" }, calls)
 end
 
+function TestDescriptionBox:test_a_dial_after_a_note_runs()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "shields down\n", 0.05)
+    wait(0.5)
+    ship.setDescription("s2\n") -- a dial
+    wait(1)
+    lu.assertEquals({ "move(s2)" }, calls)
+end
+
+function TestDescriptionBox:test_a_dial_after_a_line_edited_in_place_runs()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    editBox(box, ship, "bl\n", "b\n", "br\n", "br1\n")
+    wait(0.5)
+    ship.setDescription("s2\n") -- a dial
+    wait(1)
+    lu.assertEquals({ "move(bl1)", "move(s2)" }, calls)
+end
+
+function TestDescriptionBox:test_select_all_and_fast_typing_runs_each_line_once()
+    local env, ship, calls = setUp()
+    select(env, true)
+    startChecking(env)
+    local box = openBox(ship)
+    typeInBox(box, ship, "bl1\n")
+    wait(0.25)
+    finishMove(env, ship)
+    typeInBox(box, ship, "s2\n")
+    wait(0.25)
+    finishMove(env, ship)
+    editBox(box, ship, "k0") -- select all, then type "k0" fast (both keys in one poll)
+    wait(0.3)
+    typeInBox(box, ship, "\n")
+    wait(0.5)
+    finishMove(env, ship)
+    typeInBox(box, ship, "r\n")
+    wait(0.5)
+    lu.assertEquals({ "move(bl1)", "move(s2)", "move(k0)", "ruler(R)" }, calls)
+end
+
+function TestDescriptionBox:test_fast_typing_after_a_dial_runs_each_line_once()
+    local env, ship, calls = setUp()
+    startChecking(env)
+    ship.setDescription("s2\n") -- a dial, ship not selected
+    wait(0.5)
+    finishMove(env, ship)
+    select(env, true)
+    local box = openBox(ship)
+    lu.assertEquals("", box.text)
+    editBox(box, ship, "bl") -- two keys between polls
+    typeInBox(box, ship, "1\n")
+    wait(0.5)
+    finishMove(env, ship)
+    typeInBox(box, ship, "k0\n")
+    wait(0.5)
+    lu.assertEquals({ "move(s2)", "move(bl1)", "move(k0)" }, calls)
+end
+
 function TestDescriptionBox:test_match_lines_keeps_order()
     local env = TTS.loadGlobal("Global")
     lu.assertEquals({ [1] = 2 }, env.XW_cmd.MatchLines({ "bl1", "s2" }, { "s2", "br1" }))
