@@ -461,24 +461,31 @@ function TestMissionSetup:test_an_ai_sheet_per_ship_type()
     lu.assertEquals(n, sheets)
 end
 
+--- The face URL the mock deck gives the card with this CardID.
+local function faceOf(cardId)
+    return "https://steamusercontent-a.akamaihd.net/ugc/" .. cardId .. "/"
+end
+
 --- Shaun Tiernan's HotAC bag on the table, holding the Imperial Pilot deck (face down, as in the mod).
 -- mismatchedKeys: like the real save, each card's own CustomDeck key is not its CardID's deck number
--- (card 133900 carries "1330"), and only the deck's CustomDeck has the right keys.
-local function pilotDeckInBag(mismatchedKeys)
+-- (card 133900 carries "1330"; that key's face is another card's in the deck), and only the deck's
+-- CustomDeck has the right keys. numberKeys: the deck's CustomDeck keyed by numbers, as TTS's getData
+-- can hand it over.
+local function pilotDeckInBag(mismatchedKeys, numberKeys)
     local back = "https://steamusercontent-a.akamaihd.net/ugc/" .. Pieces.IMPERIAL_PILOT_DECK.back .. "/C7E4/"
     local cards, ids, deckFaces = {}, {}, {}
     for n, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
-        local key = tostring(math.floor(c.id / 100))
-        local face = { FaceURL = "https://steamusercontent-a.akamaihd.net/ugc/" .. c.id .. "/", BackURL = back }
-        deckFaces[key] = face
+        local key = math.floor(c.id / 100)
+        local face = { FaceURL = faceOf(c.id), BackURL = back }
+        deckFaces[numberKeys and key or tostring(key)] = face
         cards[#cards + 1] = {
-            Name = "Card", Nickname = "", CardID = c.id,
-            CustomDeck = { [mismatchedKeys and tostring(1329 + n) or key] = face },
+            Name = "CardCustom", Nickname = "", CardID = c.id,
+            CustomDeck = { [mismatchedKeys and tostring(1329 + n) or tostring(key)] = face },
             Transform = { posX = 0, posY = 0, posZ = 0, rotX = 0, rotY = 180, rotZ = 180, scaleX = 1, scaleY = 1, scaleZ = 1 },
         }
         ids[#ids + 1] = c.id
     end
-    local deckCustom = mismatchedKeys and deckFaces or { ["1339"] = { BackURL = back } }
+    local deckCustom = (mismatchedKeys or numberKeys) and deckFaces or { ["1339"] = { BackURL = back } }
     local deck = { Name = "Deck", Nickname = "", DeckIDs = ids, CustomDeck = deckCustom, ContainedObjects = cards }
     TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
         { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { { Name = "Deck", ContainedObjects = {} }, deck } } } })
@@ -521,7 +528,9 @@ function TestMissionSetup:test_each_ship_type_puts_out_its_one_card_from_the_dec
             for _, c in ipairs(Data.aiCards) do if c.id == card then ai = c end end
             local out = missionObjects(ai.name .. " pilot card")
             lu.assertEquals(1, #out, card)
-            lu.assertEquals(rec.cardId, out[1].getData().CardID)
+            lu.assertEquals("CardCustom", out[1].type)
+            lu.assertEquals(faceOf(rec.cardId), out[1].getCustomObject().face)
+            lu.assertEquals("HOTAC Imperial Pilot card " .. rec.cardId, out[1].getGMNotes())
             lu.assertEquals(0, out[1].getRotation().z)
             lu.assertTrue(out[1].getLock())
             local sheet = missionObjects("AI sheet: " .. ai.name)[1]
@@ -539,22 +548,46 @@ function TestMissionSetup:test_each_ship_type_puts_out_its_one_card_from_the_dec
     for _, obj in ipairs(cards) do lu.assertTrue(obj.isDestroyed()) end
 end
 
+--- Each card put out shows the face of the card the plan drew for its type.
+local function assertCardsShowTheirFaces(env)
+    local plan = env.MissionSetup.state().plan
+    local n = 0
+    for card, guid in pairs(env.MissionSetup.state().pilotCards) do
+        n = n + 1
+        local obj = getObjectFromGUID(guid)
+        lu.assertNotNil(obj, card)
+        lu.assertEquals(faceOf(plan.typeCards[card].cardId), obj.getCustomObject().face, card)
+        lu.assertTrue(obj.getCustomObject().back:find(Pieces.IMPERIAL_PILOT_DECK.back, 1, true) ~= nil)
+    end
+    lu.assertTrue(n > 0)
+    lu.assertEquals(0, #TTS.messagesMatching("can't find the picture"))
+end
+
 function TestMissionSetup:test_a_card_whose_own_deck_key_is_wrong_gets_the_decks_face()
     local env = table_({ 4, 4, 4, 4 })
     pilotDeckInBag(true)
     env.MissionSetup.setUp("pride-empire")
     TTS.settle()
-    local n = 0
-    for _, obj in ipairs(missionObjects()) do
-        if obj.getName():find(" pilot card$") then
-            n = n + 1
-            local data = obj.getData()
-            local key = tostring(math.floor(data.CardID / 100))
-            lu.assertNotNil(data.CustomDeck[key], key)
-            lu.assertEquals("https://steamusercontent-a.akamaihd.net/ugc/" .. data.CardID .. "/", data.CustomDeck[key].FaceURL)
-        end
-    end
-    lu.assertTrue(n > 0)
+    assertCardsShowTheirFaces(env)
+end
+
+function TestMissionSetup:test_a_deck_keyed_by_numbers_still_gives_the_right_face()
+    local env = table_({ 4, 4, 4, 4 })
+    pilotDeckInBag(true, true)
+    env.MissionSetup.setUp("pride-empire")
+    TTS.settle()
+    assertCardsShowTheirFaces(env)
+end
+
+function TestMissionSetup:test_the_face_comes_from_the_deck_then_the_card()
+    local face = table_({ 4 }).MissionSetup.pilotCardFace
+    local deckFace = { FaceURL = "deck", BackURL = "b" }
+    local ownFace = { FaceURL = "own", BackURL = "b" }
+    local card = { CardID = 134800, CustomDeck = { ["1339"] = ownFace } }
+    lu.assertEquals("deck", face({ CustomDeck = { [1348] = deckFace } }, card).FaceURL)
+    lu.assertEquals("deck", face({ CustomDeck = { ["1348"] = deckFace } }, card).FaceURL)
+    lu.assertEquals("own", face({ CustomDeck = {} }, card).FaceURL)
+    lu.assertNil(face({}, { CardID = 134800 }))
 end
 
 function TestMissionSetup:test_without_the_deck_no_cards_come_out()

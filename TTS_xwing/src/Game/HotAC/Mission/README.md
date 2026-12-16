@@ -31,8 +31,11 @@ p30, draws one per type per squad; this is the playgroup's rule.) TIE/ln Fighter
 with no card, and squads whose rules say so still draw none.
 
 The card is drawn at random from the Imperial Pilot deck in Shaun Tiernan's HotAC bag, found by its
-cards' back (`Pieces.IMPERIAL_PILOT_DECK`). When the type's first squad arrives, a copy of that card
-is put out face up under the type's AI sheet. Its Initiative and abilities set the ships'.
+cards' back (`Pieces.IMPERIAL_PILOT_DECK`). When the type's first squad arrives, a new card with that
+card's picture is put out face up under the type's AI sheet. Its Initiative and abilities set the ships'.
+(It's a new card rather than a copy of the deck's card data: in the save, each card's own CustomDeck
+key doesn't match its CardID, so a copy came out blank. The picture comes from the deck's CustomDeck
+entry for the card's CardID, whose keys TTS can give Lua as numbers or strings.)
 
 The deck's 24 cards have no names, so `Pieces.IMPERIAL_PILOT_DECK.cards` says which of the engine's
 pilots each one is, by its CardID. That list was read off the cards' pictures. The deck has 4 cards
