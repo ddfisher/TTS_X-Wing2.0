@@ -468,19 +468,21 @@ end
 
 --- Shaun Tiernan's HotAC bag on the table, holding the Imperial Pilot deck (face down, as in the mod).
 -- mismatchedKeys: like the real save, each card's own CustomDeck key is not its CardID's deck number
--- (card 133900 carries "1330"; that key's face is another card's in the deck), and only the deck's
--- CustomDeck has the right keys. numberKeys: the deck's CustomDeck keyed by numbers, as TTS's getData
+-- (card 133900 carries "1330"). In the save that entry still has the card's own picture; here it has
+-- the next card's, so only the deck's CustomDeck, which has the right keys, gives the right face. numberKeys: the deck's CustomDeck keyed by numbers, as TTS's getData
 -- can hand it over.
 local function pilotDeckInBag(mismatchedKeys, numberKeys)
     local back = "https://steamusercontent-a.akamaihd.net/ugc/" .. Pieces.IMPERIAL_PILOT_DECK.back .. "/C7E4/"
     local cards, ids, deckFaces = {}, {}, {}
-    for n, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
+    local all = Pieces.IMPERIAL_PILOT_DECK.cards
+    for n, c in ipairs(all) do
         local key = math.floor(c.id / 100)
         local face = { FaceURL = faceOf(c.id), BackURL = back }
         deckFaces[numberKeys and key or tostring(key)] = face
+        local own = mismatchedKeys and { FaceURL = faceOf(all[n % #all + 1].id), BackURL = back } or face
         cards[#cards + 1] = {
             Name = "CardCustom", Nickname = "", CardID = c.id,
-            CustomDeck = { [mismatchedKeys and tostring(1329 + n) or tostring(key)] = face },
+            CustomDeck = { [mismatchedKeys and tostring(1329 + n) or tostring(key)] = own },
             Transform = { posX = 0, posY = 0, posZ = 0, rotX = 0, rotY = 180, rotZ = 180, scaleX = 1, scaleY = 1, scaleZ = 1 },
         }
         ids[#ids + 1] = c.id

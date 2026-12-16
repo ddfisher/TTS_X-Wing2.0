@@ -12,8 +12,10 @@ Every 0.2 s (`event_check` in `Global.lua`), all `Ship` objects are scanned. A D
 a line break ends each line: the player pressed Enter, and scripts end their commands with `"\n"`. TTS 2.0 saves the
 Description with every key typed, so processing it as soon as it changed ran half-typed commands. TTS 2.0 also keeps
 showing the typed text in the box while the ship stays selected, after the Description is cleared, so the table keeps
-track of which lines of the box have run and runs only new ones (`XW_cmd.Box`, `XW_cmd.CheckDescription`). For each
-line, we call:
+track of which lines of the box have run and runs only new ones (`XW_cmd.Box`, `XW_cmd.CheckDescription`). A change
+that only adds or takes away text (or edits a line that hasn't run) was typed; any other change was written by a script
+(dial, token, hotkey, menu), and all its lines run while the box is taken to still show what was typed. For each line,
+we call:
 
 `XW_cmd.Process(ship, line)`
 

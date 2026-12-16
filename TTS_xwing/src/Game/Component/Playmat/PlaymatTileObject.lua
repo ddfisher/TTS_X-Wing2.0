@@ -1,4 +1,4 @@
--- the stub you set with setLuaScript:
+-- the stub script you set on it:
 -- obj.setLuaScript('require("PilotCard").attach(_G)'); obj.reload()
 
 function castRayBelow(opts)

@@ -8,7 +8,7 @@ local TTS = require("Test.Offline.TTS")
 local Loader = require("Test.Offline.Loader")
 
 -- The object scripts that Global copies (clone / spawnObjectData) when it puts pieces down
-local COPIED_SCRIPTS = { "Ship.CompositeBase" }
+local COPIED_SCRIPTS = { "Ship.CompositeBase", "Dial.UnassignedDial" }
 
 local function readFile(path)
     local f = assert(io.open(path, "r"))

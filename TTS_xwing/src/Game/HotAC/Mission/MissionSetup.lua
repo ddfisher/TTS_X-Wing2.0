@@ -817,7 +817,8 @@ end
 
 --- Puts out the Imperial Pilot card of each ship type in a squad that flies one from the deck and hasn't it
 --- out yet: a new card with that card's face, face up under that type's AI sheet. (A new card, not a copy of
---- the deck's card data: that data's CardID and CustomDeck keys don't agree, so a copy came out blank.)
+--- the deck's card data: in the save, each card's own CustomDeck entry has its picture under the wrong key,
+--- and TTS looks the picture up by CardID // 100, so a copy came out blank.)
 local function showPilotCards(deployed)
     local deck = nil
     local d = MissionSetup.data()
