@@ -193,6 +193,66 @@ function TestMissionSetup:test_set_up_puts_the_mission_on_the_table()
     if os.getenv("HOTAC_ECHO") then for _, m in ipairs(TTS.messages) do print(m.text) end end
 end
 
+--- Steps the world with a little gravity: each frame an unlocked ship above the mat falls a bit, and is
+--- resting only once it's down on it (at `rest`). Without `rest`, ships never come to rest at all.
+local function stepWithGravity(env, rest, maxFrames)
+    for _ = 1, maxFrames or 2000 do
+        for _, ship in ipairs(getObjectsWithTag("Ship")) do
+            local o = rawget(ship, "__state")
+            if rest == nil then
+                if not o.locked then o.resting = false end
+            elseif not o.locked and o.position.y > rest then
+                o.position.y = math.max(rest, o.position.y - 0.02)
+                o.resting = o.position.y == rest
+            end
+        end
+        TTS.step(1)
+        if not env.MissionSetup.state().busy then return end
+    end
+    error("the mission never finished setting up")
+end
+
+function TestMissionSetup:test_ships_are_locked_resting_on_the_mat()
+    local env = table_({ 4, 3 })
+    local REST = 1.09
+    env.MissionSetup.setUp("needle-haystack")
+    stepWithGravity(env, REST)
+    TTS.settle()
+    local state = env.MissionSetup.state()
+    local n = 0
+    for _, name in ipairs(MissionPlan.firstWave(state.plan, Data)) do
+        for _, s in ipairs(MissionPlan.squad(state.plan, name).ships) do
+            local ship = shipsNamed(s.name)[1]
+            lu.assertNotNil(ship, s.name .. " spawned")
+            -- down on the mat, not left hanging at the height it was dropped from
+            lu.assertAlmostEquals(REST, ship.getPosition().y, 1e-6)
+            local x, y = Board.fromWorld(ship.getPosition())
+            lu.assertAlmostEquals(s.pose.x, x, 1e-6)
+            lu.assertAlmostEquals(s.pose.y, y, 1e-6)
+            lu.assertEquals(Board.shipRotY(s.pose.h), ship.getRotation().y)
+            lu.assertTrue(ship.getLock(), s.name .. " locked")
+            n = n + 1
+        end
+    end
+    lu.assertTrue(n > 0)
+    lu.assertAlmostEquals(REST, shipsNamed("Recovery Ship")[1].getPosition().y, 1e-6)
+end
+
+function TestMissionSetup:test_ships_that_never_come_to_rest_are_locked_anyway()
+    local env = table_({ 4, 3 })
+    env.MissionSetup.setUp("needle-haystack")
+    stepWithGravity(env, nil)
+    TTS.settle()
+    local state = env.MissionSetup.state()
+    lu.assertNotNil(state.plan.deployed[MissionPlan.firstWave(state.plan, Data)[1]])
+    for _, ship in ipairs(getObjectsWithTag("Ship")) do
+        if ship.hasTag(TAG) then
+            lu.assertTrue(ship.getLock(), ship.getName() .. " locked")
+            lu.assertAlmostEquals(env.MissionSetup.SHIP_DROP_Y, ship.getPosition().y, 1e-6)
+        end
+    end
+end
+
 function TestMissionSetup:test_reinforcements_come_on_demand()
     local env, world = table_({ 3, 3, 3 })
     env.MissionSetup.setUp("local-trouble")
@@ -399,6 +459,145 @@ function TestMissionSetup:test_an_ai_sheet_per_ship_type()
     for _ in pairs(types) do n = n + 1 end
     lu.assertTrue(n > 1)
     lu.assertEquals(n, sheets)
+end
+
+--- The face URL the mock deck gives the card with this CardID.
+local function faceOf(cardId)
+    return "https://steamusercontent-a.akamaihd.net/ugc/" .. cardId .. "/"
+end
+
+--- Shaun Tiernan's HotAC bag on the table, holding the Imperial Pilot deck (face down, as in the mod).
+-- mismatchedKeys: like the real save, each card's own CustomDeck key is not its CardID's deck number
+-- (card 133900 carries "1330"; that key's face is another card's in the deck), and only the deck's
+-- CustomDeck has the right keys. numberKeys: the deck's CustomDeck keyed by numbers, as TTS's getData
+-- can hand it over.
+local function pilotDeckInBag(mismatchedKeys, numberKeys)
+    local back = "https://steamusercontent-a.akamaihd.net/ugc/" .. Pieces.IMPERIAL_PILOT_DECK.back .. "/C7E4/"
+    local cards, ids, deckFaces = {}, {}, {}
+    for n, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
+        local key = math.floor(c.id / 100)
+        local face = { FaceURL = faceOf(c.id), BackURL = back }
+        deckFaces[numberKeys and key or tostring(key)] = face
+        cards[#cards + 1] = {
+            Name = "CardCustom", Nickname = "", CardID = c.id,
+            CustomDeck = { [mismatchedKeys and tostring(1329 + n) or tostring(key)] = face },
+            Transform = { posX = 0, posY = 0, posZ = 0, rotX = 0, rotY = 180, rotZ = 180, scaleX = 1, scaleY = 1, scaleZ = 1 },
+        }
+        ids[#ids + 1] = c.id
+    end
+    local deckCustom = (mismatchedKeys or numberKeys) and deckFaces or { ["1339"] = { BackURL = back } }
+    local deck = { Name = "Deck", Nickname = "", DeckIDs = ids, CustomDeck = deckCustom, ContainedObjects = cards }
+    TTS.newObject({ name = "Shaun Tiernan's HotAC", type = "Infinite", contents = {
+        { Name = "Custom_Model_Bag", Nickname = "HotAC", ContainedObjects = { { Name = "Deck", ContainedObjects = {} }, deck } } } })
+end
+
+function TestMissionSetup:test_each_ship_type_puts_out_its_one_card_from_the_deck()
+    local env = table_({ 4, 4, 4, 4 })
+    pilotDeckInBag()
+    env.MissionSetup.setUp("pride-empire")
+    TTS.settle()
+    local plan = env.MissionSetup.state().plan
+    while #MissionPlan.reinforcements(plan, Data) > 0 do
+        env.HotacMission_Next()
+        TTS.settle()
+    end
+    -- the Defenders come in four squads, and all fly the one card
+    local defenders = {}
+    for name in pairs(plan.deployed) do
+        for _, s in ipairs(MissionPlan.squad(plan, name).ships) do
+            if s.card == "tie-defender" then defenders[s.squad] = s.pilotCardId end
+        end
+    end
+    local squads = 0
+    for _, id in pairs(defenders) do
+        squads = squads + 1
+        lu.assertEquals(plan.typeCards["tie-defender"].cardId, id)
+    end
+    lu.assertTrue(squads > 1)
+    -- one card out per carded type, the deck's card, face up under that type's sheet
+    local cards = {}
+    for _, obj in ipairs(missionObjects()) do
+        local name = obj.getName()
+        if name:find(" pilot card$") then cards[#cards + 1] = obj end
+    end
+    local types = 0
+    for card, rec in pairs(plan.typeCards) do
+        if rec.cardId then
+            types = types + 1
+            local ai = nil
+            for _, c in ipairs(Data.aiCards) do if c.id == card then ai = c end end
+            local out = missionObjects(ai.name .. " pilot card")
+            lu.assertEquals(1, #out, card)
+            lu.assertEquals("CardCustom", out[1].type)
+            lu.assertEquals(faceOf(rec.cardId), out[1].getCustomObject().face)
+            lu.assertEquals("HOTAC Imperial Pilot card " .. rec.cardId, out[1].getGMNotes())
+            lu.assertEquals(0, out[1].getRotation().z)
+            lu.assertTrue(out[1].getLock())
+            local sheet = missionObjects("AI sheet: " .. ai.name)[1]
+            lu.assertAlmostEquals(sheet.getPosition().x, out[1].getPosition().x, 1e-6)
+            lu.assertTrue(out[1].getPosition().z < sheet.getPosition().z)
+        end
+    end
+    lu.assertTrue(types > 1)
+    lu.assertEquals(types, #cards)
+    lu.assertEquals(0, #TTS.messagesMatching("Imperial Pilot deck isn't"))
+    -- and a save keeps them, and Clear mission takes them away
+    lu.assertEquals(types, (function() local n = 0 for _ in pairs(env.MissionSetup.save().pilotCards) do n = n + 1 end return n end)())
+    env.MissionSetup.clear()
+    TTS.settle()
+    for _, obj in ipairs(cards) do lu.assertTrue(obj.isDestroyed()) end
+end
+
+--- Each card put out shows the face of the card the plan drew for its type.
+local function assertCardsShowTheirFaces(env)
+    local plan = env.MissionSetup.state().plan
+    local n = 0
+    for card, guid in pairs(env.MissionSetup.state().pilotCards) do
+        n = n + 1
+        local obj = getObjectFromGUID(guid)
+        lu.assertNotNil(obj, card)
+        lu.assertEquals(faceOf(plan.typeCards[card].cardId), obj.getCustomObject().face, card)
+        lu.assertTrue(obj.getCustomObject().back:find(Pieces.IMPERIAL_PILOT_DECK.back, 1, true) ~= nil)
+    end
+    lu.assertTrue(n > 0)
+    lu.assertEquals(0, #TTS.messagesMatching("can't find the picture"))
+end
+
+function TestMissionSetup:test_a_card_whose_own_deck_key_is_wrong_gets_the_decks_face()
+    local env = table_({ 4, 4, 4, 4 })
+    pilotDeckInBag(true)
+    env.MissionSetup.setUp("pride-empire")
+    TTS.settle()
+    assertCardsShowTheirFaces(env)
+end
+
+function TestMissionSetup:test_a_deck_keyed_by_numbers_still_gives_the_right_face()
+    local env = table_({ 4, 4, 4, 4 })
+    pilotDeckInBag(true, true)
+    env.MissionSetup.setUp("pride-empire")
+    TTS.settle()
+    assertCardsShowTheirFaces(env)
+end
+
+function TestMissionSetup:test_the_face_comes_from_the_deck_then_the_card()
+    local face = table_({ 4 }).MissionSetup.pilotCardFace
+    local deckFace = { FaceURL = "deck", BackURL = "b" }
+    local ownFace = { FaceURL = "own", BackURL = "b" }
+    local card = { CardID = 134800, CustomDeck = { ["1339"] = ownFace } }
+    lu.assertEquals("deck", face({ CustomDeck = { [1348] = deckFace } }, card).FaceURL)
+    lu.assertEquals("deck", face({ CustomDeck = { ["1348"] = deckFace } }, card).FaceURL)
+    lu.assertEquals("own", face({ CustomDeck = {} }, card).FaceURL)
+    lu.assertNil(face({}, { CardID = 134800 }))
+end
+
+function TestMissionSetup:test_without_the_deck_no_cards_come_out()
+    local env = table_({ 4, 4, 4, 4 })
+    env.MissionSetup.setUp("pride-empire")
+    TTS.settle()
+    lu.assertEquals(1, #TTS.messagesMatching("Imperial Pilot deck isn't on the table"))
+    for _, obj in ipairs(missionObjects()) do
+        lu.assertNil(obj.getName():find(" pilot card$"))
+    end
 end
 
 function TestMissionSetup:test_a_failure_says_where()

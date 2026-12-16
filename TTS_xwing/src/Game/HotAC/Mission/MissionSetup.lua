@@ -11,8 +11,10 @@
 
     Ships are spawned by the Data Pad's spawn list and the mod's Spawner, at a staging
     spot off the board (north for the Empire, south for allies), then moved into place
-    and locked. Imperial AI ships get no pilot card or dial: the first ship of each type
-    to arrive puts that type's AI sheet out north of the board instead. Allied ships,
+    and locked. Imperial AI ships get no X-Wing pilot card or dial: the first ship of each
+    type to arrive puts that type's AI sheet out north of the board instead, with the HOTAC
+    Imperial Pilot card the type flies this mission (one for the whole mission, drawn at
+    random from the deck in Shaun Tiernan's HotAC bag) face up under it. Allied ships,
     flown by the players, keep theirs. The plan is saved with the game.
 
     In the missions with a draw bag of number tokens (MissionDraws), the pieces the players
@@ -41,6 +43,12 @@ MissionSetup.FORMAT = "2.0-legacy"
 MissionSetup.PROBE_GRID = 24
 --- Frames to wait for a squad to spawn before giving up on it
 MissionSetup.SPAWN_TIMEOUT = 60 * 60
+--- Ships are dropped onto the mat (its top is at y = 1) from this height, unlocked, and locked in place
+--- once they have come to rest on it, or after SHIP_SETTLE_TIMEOUT frames at most. A height a ship
+--- seems to have come to rest at below SHIP_REST_MIN_Y (fallen through the mat) isn't believed.
+MissionSetup.SHIP_DROP_Y = Board.Y
+MissionSetup.SHIP_SETTLE_TIMEOUT = 60 * 4
+MissionSetup.SHIP_REST_MIN_Y = 0.9
 --- Frames to wait for the clouds' meshes to load before measuring them anyway
 MissionSetup.CLOUD_LOAD_TIMEOUT = 60 * 10
 --- Where squads are spawned (and allies' pilot cards and dials stay): the Empire's in rows north of the board, allies'
@@ -57,6 +65,9 @@ MissionSetup.AI_SHEETS_BAG_GUID = "0c4ffb"
 MissionSetup.AI_SHEETS_BAG_NAME = "Imperial AI Sheets"
 MissionSetup.AI_SHEET_URL = "https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/Items/aisheets/"
 MissionSetup.SHEETS_AT = { x = -38, z = 37, step = 9, rotY = 180, scale = 3 }
+--- Where the Imperial Pilot card a ship type flies is put out: face up under its AI sheet (at the sheet's x),
+--- between the sheets and the Turn Tracker
+MissionSetup.PILOT_CARD_AT = { z = 30.3, rotY = 180 }
 --- The HOTAC Mission Pack (a PDF in Shaun Tiernan's HotAC bag), opened at the mission's page, with a
 --- second copy to its right at the next page (a mission takes two): the PDF (by its URL), where it's
 --- put out, and its page index for a printed page number (the PDF's first page is p1)
@@ -88,6 +99,7 @@ local state = {
     layout = nil,   -- { obstacles = {...}, pieces = {...} } as placed (engine frame)
     staging = {},   -- next staging spot per side { x, z }
     sheets = {},    -- the AI sheets out on the table, by AI card (ship type)
+    pilotCards = {}, -- the Imperial Pilot cards out on the table, by AI card (ship type)
     menus = {},     -- the pieces given right-click items for the mission's draws, by GUID
     busy = false,
 }
@@ -617,27 +629,63 @@ local function spawnShips(specs, faction, side, ai)
         end
     end
     waitFrames(2)
+    -- Each ship is dropped, unlocked, just above its spot and left to come to rest on the mat, and only
+    -- then put exactly in place and locked: locked where it was dropped, it would hang above the mat
+    -- (and keep that height through every move, which keeps a ship's height).
+    local placing = {}
     for _, spec in ipairs(specs) do
         local ship = ships[spec.name]
         if ship ~= nil then
-            local from = ship.getPosition()
-            local to = Board.toWorld(spec.pose.x, spec.pose.y, Board.Y + 0.1)
+            local to = Board.toWorld(spec.pose.x, spec.pose.y, MissionSetup.SHIP_DROP_Y)
             local rot = { 0, Board.shipRotY(spec.pose.h), 0 }
-            ship.setPosition(to)
-            ship.setRotation(rot)
-            ship.setLock(true)
-            -- the turret arc indicators the Spawner put down on the ship
+            local from = ship.getPosition()
+            -- the turret arc indicators the Spawner put down on the ship: they go with it, held (locked)
+            -- at the height they had over it until it has come to rest
+            local arcs = {}
             for _, obj in ipairs(spawned) do
                 if obj ~= ship and tostring(obj.getName()):find("Arc Indicator", 1, true) then
-                    local p = obj.getPosition()
-                    if math.abs(p.x - from.x) < 0.6 and math.abs(p.z - from.z) < 0.6 then
-                        obj.setPosition({ to[1], p.y - from.y + to[2], to[3] })
+                    local at = obj.getPosition()
+                    if math.abs(at.x - from.x) < 0.6 and math.abs(at.z - from.z) < 0.6 then
+                        arcs[#arcs + 1] = { obj = obj, rise = at.y - from.y, locked = obj.getLock() }
+                        obj.setLock(true)
+                        obj.setPosition({ to[1], to[2] + at.y - from.y, to[3] })
                         obj.setRotation(rot)
                     end
                 end
             end
+            placing[#placing + 1] = { ship = ship, to = to, rot = rot, arcs = arcs }
+            ship.setLock(false)
+            ship.setPosition(to)
+            ship.setRotation(rot)
         else
             say("HOTAC: " .. spec.name .. " didn't spawn.", COLOR.warn)
+        end
+    end
+    if #placing == 0 then return ships end
+    waitFrames(5)
+    waitUntil(function()
+        for _, p in ipairs(placing) do
+            if not p.ship.isDestroyed() and not p.ship.resting then return false end
+        end
+        return true
+    end, MissionSetup.SHIP_SETTLE_TIMEOUT)
+    for _, p in ipairs(placing) do
+        local ship = p.ship
+        if not ship.isDestroyed() then
+            -- at the height it came to rest at (kept within the drop, should it not have come to rest)
+            local y = ship.getPosition().y
+            if not (y >= MissionSetup.SHIP_REST_MIN_Y and y <= p.to[2]) then y = p.to[2] end
+            local to = { p.to[1], y, p.to[3] }
+            ship.setPosition(to)
+            ship.setRotation(p.rot)
+            ship.setLock(true)
+            for _, a in ipairs(p.arcs) do
+                if not a.obj.isDestroyed() then
+                    a.obj.setPosition({ to[1], to[2] + a.rise, to[3] })
+                    a.obj.setRotation(p.rot)
+                    a.obj.setLock(a.locked)
+                end
+            end
         end
     end
     return ships
@@ -683,6 +731,136 @@ local function showSheets(deployed)
             obj.setName("AI sheet: " .. (ai and ai.name or s.card))
             obj.setLock(true)
             state.sheets[s.card] = obj.getGUID()
+        end
+    end
+end
+
+--- The saved-object table of the Imperial Pilot deck (Pieces.IMPERIAL_PILOT_DECK): a deck on the table, else
+--- one in a bag (Shaun Tiernan's HotAC bag has it). nil if there's none.
+function MissionSetup.pilotDeckData()
+    local back = Pieces.IMPERIAL_PILOT_DECK.back
+    local function isDeck(d)
+        if d.Name ~= "Deck" and d.Name ~= "DeckCustom" then return false end
+        for _, cd in pairs(d.CustomDeck or {}) do
+            if tostring(cd.BackURL or ""):find(back, 1, true) then return true end
+        end
+        return false
+    end
+    local function search(list)
+        for _, d in ipairs(list or {}) do
+            if isDeck(d) then return d end
+            local found = search(d.ContainedObjects)
+            if found then return found end
+        end
+        return nil
+    end
+    local bags = {}
+    for _, obj in ipairs(getAllObjects()) do
+        local kind = obj.type or obj.tag
+        if kind == "Deck" then
+            local d = obj.getData() or {}
+            if isDeck(d) then return d end
+        elseif kind == "Bag" or kind == "Infinite" then
+            bags[#bags + 1] = obj
+        end
+    end
+    -- the HotAC bags first: the deck is in one, and the other bags can be big to read
+    local function hotac(bag) return tostring(bag.getName()):find("HotAC", 1, true) ~= nil end
+    local ordered = {}
+    for _, bag in ipairs(bags) do if hotac(bag) then ordered[#ordered + 1] = bag end end
+    for _, bag in ipairs(bags) do if not hotac(bag) then ordered[#ordered + 1] = bag end end
+    bags = ordered
+    for _, bag in ipairs(bags) do
+        local found = search((bag.getData() or {}).ContainedObjects)
+        if found then return found end
+    end
+    return nil
+end
+
+--- The cards of Pieces.IMPERIAL_PILOT_DECK that the deck has (as MissionPlan.new takes them), or nil if
+--- there's no deck.
+function MissionSetup.tableCards()
+    local deck = MissionSetup.pilotDeckData()
+    if deck == nil then return nil end
+    local has = {}
+    for _, c in ipairs(deck.ContainedObjects or {}) do
+        if c.CardID then has[c.CardID] = true end
+    end
+    local out = {}
+    for _, c in ipairs(Pieces.IMPERIAL_PILOT_DECK.cards) do
+        if has[c.id] then out[#out + 1] = c end
+    end
+    return out
+end
+
+--- What a card of the Imperial Pilot deck shows, for a copy put out on its own: its CustomDeck entry
+--- ({ FaceURL, BackURL, ... }), or nil. TTS shows a card in a deck by the deck's entry for its CardID's
+--- deck number (CardID // 100), so that comes first; the card's own entries are the fallback. In the save
+--- a card's own key isn't its CardID's deck number (card 133900 carries 1330), and TTS can hand
+--- CustomDeck's keys to Lua as numbers or as strings, so both are tried.
+function MissionSetup.pilotCardFace(deck, cardData)
+    local id = tonumber(cardData.CardID)
+    local key = id and math.floor(id / 100)
+    local function usable(face)
+        return type(face) == "table" and type(face.FaceURL) == "string" and face.FaceURL ~= "" and face or nil
+    end
+    local function entry(custom)
+        if type(custom) ~= "table" or key == nil then return nil end
+        return usable(custom[key]) or usable(custom[tostring(key)])
+    end
+    local face = entry(deck and deck.CustomDeck) or entry(cardData.CustomDeck)
+    if face == nil and type(cardData.CustomDeck) == "table" then
+        for _, f in pairs(cardData.CustomDeck) do face = face or usable(f) end
+    end
+    return face
+end
+
+--- Puts out the Imperial Pilot card of each ship type in a squad that flies one from the deck and hasn't it
+--- out yet: a new card with that card's face, face up under that type's AI sheet. (A new card, not a copy of
+--- the deck's card data: that data's CardID and CustomDeck keys don't agree, so a copy came out blank.)
+local function showPilotCards(deployed)
+    local deck = nil
+    local d = MissionSetup.data()
+    for _, s in ipairs(deployed.ships) do
+        local out = state.pilotCards[s.card]
+        if s.pilotCardId and not s.noCard and not (out and getObjectFromGUID(out)) then
+            deck = deck or MissionSetup.pilotDeckData()
+            if deck == nil then
+                say("HOTAC: the Imperial Pilot deck isn't on the table or in a bag, so its cards can't be put out.", COLOR.warn)
+                return
+            end
+            local cardData = nil
+            for _, c in ipairs(deck.ContainedObjects or {}) do
+                if tonumber(c.CardID) == tonumber(s.pilotCardId) then cardData = c end
+            end
+            local face = cardData and MissionSetup.pilotCardFace(deck, cardData)
+            local ai = nil
+            for _, c in ipairs(d.aiCards or {}) do
+                if c.id == s.card then ai = c end
+            end
+            local name = ai and ai.name or s.card
+            if face == nil then
+                say("HOTAC: can't find the picture of the " .. name .. "'s Imperial Pilot card (" .. tostring(s.pilotCardId) .. ") in the deck.", COLOR.warn)
+            else
+                local sheet = state.sheets[s.card] and getObjectFromGUID(state.sheets[s.card])
+                local x = sheet and sheet.getPosition().x or MissionSetup.SHEETS_AT.x
+                local at = MissionSetup.PILOT_CARD_AT
+                local t = cardData.Transform or {}
+                local obj = spawnObject({
+                    type = "CardCustom",
+                    position = { x, 1.05, at.z },
+                    rotation = { 0, at.rotY, 0 },
+                    scale = { t.scaleX or 1, t.scaleY or 1, t.scaleZ or 1 },
+                    sound = false,
+                })
+                obj.setCustomObject({ face = face.FaceURL, back = face.BackURL or face.FaceURL })
+                tagged(obj)
+                obj.setName(name .. " pilot card")
+                obj.setDescription("Every " .. name .. " flies this card this mission.")
+                obj.setGMNotes("HOTAC Imperial Pilot card " .. tostring(s.pilotCardId))
+                obj.setLock(true)
+                state.pilotCards[s.card] = obj.getGUID()
+            end
         end
     end
 end
@@ -768,6 +946,7 @@ local function spawnSquad(deployed)
         end
     end
     guarded("putting out the AI sheets", showSheets, deployed)
+    guarded("putting out the Imperial Pilot cards", showPilotCards, deployed)
     local sq = MissionPlan.squad(state.plan, deployed.name)
     if deployed.at then
         say(deployed.name .. " arrives at " .. deployed.vector .. ":", COLOR.imperial)
@@ -1115,6 +1294,7 @@ local function clearTable()
     for _, obj in ipairs(getObjectsWithTag(MissionSetup.TAG)) do obj.destruct() end
     state.staging = {}
     state.sheets = {}
+    state.pilotCards = {}
 end
 
 function MissionSetup.setUp(missionId)
@@ -1133,10 +1313,14 @@ function MissionSetup.setUp(missionId)
             rebelInit = rebelInit,
             seed = deps.seed(),
             rebels = rebels,
+            tableCards = MissionSetup.tableCards(),
         })
         state.plan = plan
         state.layout = { obstacles = {}, pieces = {} }
         guarded("announcing the mission", announce, plan, d, how)
+        if plan.tableCards == nil and next(plan.typeCards or {}) ~= nil then
+            say("HOTAC: the Imperial Pilot deck isn't on the table or in a bag; the ships fly cards drawn from the rules' list, and none are put out.", COLOR.warn)
+        end
         local m = MissionPlan.missionById(d, plan.mission)
         if m.page and not guarded("opening the Mission Pack", MissionSetup.openMissionPack, m.page) then
             say("HOTAC: the Mission Pack PDF isn't on the table or in a bag; the mission is on its page " .. m.page .. ".", COLOR.warn)
@@ -1680,6 +1864,7 @@ function MissionSetup.save()
         layout = state.layout,
         staging = state.staging,
         sheets = state.sheets,
+        pilotCards = state.pilotCards,
     }
 end
 
@@ -1689,6 +1874,7 @@ function MissionSetup.restore(saved)
     state.layout = saved.layout
     state.staging = saved.staging or {}
     state.sheets = saved.sheets or {}
+    state.pilotCards = saved.pilotCards or {}
     state.menus = {}
     if state.plan then
         state.plan.deployed = state.plan.deployed or {}

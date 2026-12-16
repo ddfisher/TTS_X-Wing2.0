@@ -346,7 +346,7 @@ function Undo(p)
     if spectReturn(p) == true then
         return
     end
-    assignedShip.setDescription("q")
+    assignedShip.setDescription("q\n")
     befAft = '_B'
     self.UI.setAttribute("UndoBtn", "active", "false")
     if setStat then
@@ -457,7 +457,7 @@ function performMove(P)
         else
             self.UI.setAttribute("UndoBtn", "active", "true")
             self.UI.setAttribute("UndoBtn", "textColor", "#FFFFFF")
-            assignedShip.setDescription(setMan)
+            assignedShip.setDescription(setMan .. "\n")
             exOptSelected = false
             befAft = '_A'
             setDial(P)
@@ -515,13 +515,13 @@ function performTalon(P, option, id)
     self.UI.setAttribute("UndoBtn", "active", "true")
     self.UI.setAttribute("UndoBtn", "textColor", "#FFFFFF")
     if id == "TalonMidBtn" then
-        assignedShip.setDescription(setMan)
+        assignedShip.setDescription(setMan .. "\n")
     elseif id == "TalonReaBtn" then
         talonMove = setMan:sub(1, 3) .. "b" .. setMan:sub(-1, -1)
-        assignedShip.setDescription(talonMove)
+        assignedShip.setDescription(talonMove .. "\n")
     elseif id == "TalonForBtn" then
         talonMove = setMan:sub(1, 3) .. "f" .. setMan:sub(-1, -1)
-        assignedShip.setDescription(talonMove)
+        assignedShip.setDescription(talonMove .. "\n")
     end
     exOptSelected = false
     befAft = '_A'
@@ -869,7 +869,7 @@ function Repos(P, option, id)
         proxy.spawn(proxy_settings)
         clearOpenPanel()
     else
-        assignedShip.setDescription(move_code)
+        assignedShip.setDescription(move_code .. "\n")
     end
 end
 
@@ -885,28 +885,28 @@ function Arc(P, option, id)
     if (option ~= '-1') then
         includeFriendlies = "a"
     end
-    assignedShip.setDescription((arcCommands[id] or "") .. includeFriendlies)
+    assignedShip.setDescription((arcCommands[id] or "") .. includeFriendlies .. "\n")
 end
 
 function pivK(p)
     if spectReturn(p) == true then
         return
     end
-    assignedShip.setDescription('k0')
+    assignedShip.setDescription("k0\n")
 end
 
 function pivR(p)
     if spectReturn(p) == true then
         return
     end
-    assignedShip.setDescription('tr4')
+    assignedShip.setDescription("tr4\n")
 end
 
 function pivL(p)
     if spectReturn(p) == true then
         return
     end
-    assignedShip.setDescription('tl4')
+    assignedShip.setDescription("tl4\n")
 end
 
 function Window(p)

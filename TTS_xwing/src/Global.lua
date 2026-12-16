@@ -365,7 +365,191 @@ XW_cmd.ProcessLines = function(obj, lines)
     if not XW_cmd.Process(obj, lines[1]) then
         return false
     end
-    obj.setDescription(table.concat(lines, "\n", 2))
+    -- The rest end with a line break, as if Enter was pressed, so they don't wait
+    obj.setDescription(table.concat(lines, "\n", 2) .. "\n")
+    return true
+end
+
+-- DESCRIPTION BOX
+-- TTS 2.0 saves the description with every key typed, so reading it as soon as it
+-- changed ran half-typed commands: typing "bl1" toggled the "b" and "bl" rulers
+-- before the bank. A command now runs only once it ends with a line break: type
+-- it, then press Enter. Scripts that issue commands (dials, tokens, menus,
+-- hotkeys) end theirs with "\n" too.
+--
+-- While a ship stays selected, TTS 2.0 keeps showing what was typed in its description
+-- box, even after the script clears the description, and the next key typed saves the
+-- whole box again. So typing "bl1", Enter, "s2", Enter used to run bl1 a second time.
+-- The table now keeps track of each ship's box, line by line (XW_cmd.Box[guid]):
+--  - 'ran': it has run, and won't again.
+--  - 'wait': Enter finished it, and it runs when the ship is free, one line per move.
+--  - 'held': a line edited in place, which no Enter finished. Changing "bl1" to "br1"
+--    passes through "bl" and "b", which are rulers, so edits don't run. To run another
+--    command, type it on a new line.
+-- Lines are matched to the box's last text by their text, in order, so deleting a line
+-- runs nothing. Taking the Enter off a line that ran and pressing Enter again runs it
+-- again. Text that shares no line with the box (a script's command, or a box started
+-- afresh) runs all its lines, and so does the very text that last ran, when it comes
+-- straight after the table cleared the description: no key typed in the box does that.
+-- The description itself keeps only the lines waiting and a line still being typed, so
+-- that's all the box shows once the ship is deselected. Then the box starts afresh.
+XW_cmd.Box = {}
+
+-- A description's finished lines (each ended by a line break), trimmed, blank ones left
+-- out, and the text after the last line break (a line still being typed)
+XW_cmd.BoxLines = function(text)
+    local lines = {}
+    local partial = text
+    for line, rest in text:gmatch("([^\n]*)\n()") do
+        line = line:match("^%s*(.-)%s*$")
+        if line ~= "" then
+            table.insert(lines, line)
+        end
+        partial = text:sub(rest)
+    end
+    if partial:match("^%s*$") then
+        partial = ""
+    end
+    return lines, partial
+end
+
+-- Match new lines to old ones, keeping their order: the longest common subsequence,
+-- earliest lines first. Returns { [index in new] = index in old }
+XW_cmd.MatchLines = function(old, new)
+    local n, m = #old, #new
+    local len = {}
+    for i = n + 1, 1, -1 do
+        len[i] = {}
+        for j = m + 1, 1, -1 do
+            if i > n or j > m then
+                len[i][j] = 0
+            elseif old[i] == new[j] then
+                len[i][j] = len[i + 1][j + 1] + 1
+            else
+                len[i][j] = math.max(len[i + 1][j], len[i][j + 1])
+            end
+        end
+    end
+    local matched = {}
+    local i, j = 1, 1
+    while i <= n and j <= m do
+        if old[i] == new[j] and len[i][j] == len[i + 1][j + 1] + 1 then
+            matched[j] = i
+            i, j = i + 1, j + 1
+        elseif len[i + 1][j] >= len[i][j + 1] then
+            i = i + 1
+        else
+            j = j + 1
+        end
+    end
+    return matched
+end
+
+-- Read new text from a ship's box (typed in it, or written by a script)
+XW_cmd.ReadBox = function(box, text)
+    local lines, partial = XW_cmd.BoxLines(text)
+    local matched = {}
+    -- Straight from what the table left in the description back to the text that last
+    -- ran: written afresh, not typed in a box still showing that text
+    if not (text == box.text and box.last == box.wrote) then
+        matched = XW_cmd.MatchLines(box.lines, lines)
+    end
+    local state, new = {}, {}
+    local anyMatched = false
+    for j = 1, #lines do
+        if matched[j] then
+            state[j] = box.state[matched[j]]
+            anyMatched = true
+        else
+            table.insert(new, j)
+        end
+    end
+    -- How many lines Enter added. Lines new to the box beyond that were edited in place.
+    local added = anyMatched and (#lines - #box.lines) or #lines
+    for k, j in ipairs(new) do
+        state[j] = (k > #new - added) and 'wait' or 'held'
+    end
+    box.lines, box.state, box.partial, box.text = lines, state, partial, text
+end
+
+-- Leave in the description only the lines waiting, and a line still being typed
+XW_cmd.TidyBox = function(obj, box)
+    local tidy = false
+    local rest = ""
+    for i, line in ipairs(box.lines) do
+        if box.state[i] == 'wait' then
+            rest = rest .. line .. "\n"
+        else
+            tidy = true
+        end
+    end
+    if not tidy then
+        return
+    end
+    rest = rest .. box.partial
+    if obj.getDescription() ~= rest then
+        obj.setDescription(rest)
+    end
+    box.wrote = rest
+end
+
+-- The box's next line to run, if every line waiting is a command (else it's a note, left alone)
+XW_cmd.NextBoxLine = function(box)
+    local next = nil
+    for i, line in ipairs(box.lines) do
+        if box.state[i] == 'wait' then
+            if XW_cmd.CheckCommand(line) == nil then
+                return nil
+            end
+            next = next or i
+        end
+    end
+    return next
+end
+
+-- Every 0.2 s: read a ship's description, and say which of its box's lines to run next,
+-- if any
+XW_cmd.CheckDescription = function(obj)
+    local guid = obj.getGUID()
+    local text = obj.getDescription()
+    local box = XW_cmd.Box[guid]
+    if box == nil then
+        if not text:find("\n") then
+            return nil -- nothing finished
+        end
+        box = { lines = {}, state = {}, partial = "" }
+        XW_cmd.Box[guid] = box
+    end
+    if text ~= box.wrote and text ~= box.last then
+        XW_cmd.ReadBox(box, text)
+        XW_cmd.TidyBox(obj, box)
+    end
+    box.last = obj.getDescription()
+
+    -- The box closes when the ship is deselected, and shows the description when it opens
+    -- again: start afresh from that
+    if #getSelectingPlayers(obj) > 0 then
+        box.selected = true
+    elseif box.selected then
+        XW_cmd.Box[guid] = nil
+        return XW_cmd.CheckDescription(obj)
+    end
+
+    return XW_cmd.NextBoxLine(box)
+end
+
+-- Run line i of a ship's box, if its description is still what the check saw
+XW_cmd.RunBoxLine = function(obj, i, text)
+    local box = XW_cmd.Box[obj.getGUID()]
+    if box == nil or box.state[i] ~= 'wait' or obj.getDescription() ~= text then
+        return false -- it changed meanwhile: the next check sees the new text
+    end
+    if not XW_cmd.Process(obj, box.lines[i]) then
+        return false
+    end
+    box.state[i] = 'ran'
+    XW_cmd.TidyBox(obj, box)
+    box.last = obj.getDescription()
     return true
 end
 
@@ -583,6 +767,10 @@ AIModule.EnableAI = function(ship, command)
         ship.AddContextMenuItem("AI hit by Rebel",
             function(argument)
                 Global.call("AIBreakFormation", { ['ship'] = ship })
+            end, false)
+        ship.AddContextMenuItem("AI rejoin formation",
+            function(argument)
+                Global.call("AIRejoinFormation", { ['ship'] = ship })
             end, false)
     end
 end
@@ -871,6 +1059,7 @@ Entry points:
     AIActivateAll(): every AI ship still to activate this round, in order
     AINewRound(): start a new round of AI activations
     SetHotacAI({ship, config}): set a ship's AI settings (mission setup)
+    AIRejoinFormation({ship}): put a ship that broke formation by accident back in it
 ]]
 
 AIModule.YELLOW = { 1.0, 1.0, 0.2, 0.9 }
@@ -1128,6 +1317,13 @@ world.setConfig = function(ship, config)
 end
 
 world.say = aiSay
+
+-- Turns a ship in place to face `rot` (degrees), to line it up with its formation
+world.setHeading = function(ship, rot)
+    local r = ship.getRotation()
+    ship.setRotation({ r[1], rot, r[3] })
+    AIModule.cache.info[ship.getGUID()] = nil
+end
 
 -- "Nearest" (p19) measuring for one target: its range band, base-to-base distance, and angle off dead ahead
 AIModule.NearestCandidate = function(ship, target)
@@ -1581,12 +1777,37 @@ function AIBreakFormation(args)
     AIModule.Controller():breakWholeFormation(formation, ship.getName() .. ' was damaged by a Rebel')
 end
 
+-- Puts a ship that broke formation by accident back in it (with any ships that left with it)
+function AIRejoinFormation(args)
+    local ship = args.ship
+    if ship == nil then
+        return
+    end
+    AIModule.ClearCache()
+    local result, err = AIModule.Controller():rejoinFormation(ship)
+    AIModule.ClearCache()
+    if result == nil then
+        aiSay(err)
+        return
+    end
+    local names = result.names
+    aiSay(string.format('%s rejoin%s formation %s.', table.concat(names, ', '), #names == 1 and 's' or '',
+        tostring(result.formation)))
+    for _, note in ipairs(result.notes) do
+        aiSay('    ' .. note)
+    end
+end
+
 function AIShowStatus(args)
     local ship = args.ship
     local info = { config = ship.getTable('HotacAI') or {}, strikeTargets = ship.getTable('StrikeTargets') }
     local activated = AIModule.state.activated[ship.getGUID()] and 'has activated' or 'has not activated'
     aiSay(string.format('%s: %s; %s this round (round %d).', ship.getName(),
         AiBehaviour.describe(info.config, info.strikeTargets), activated, AIModule.state.round or 1))
+    AIModule.ClearCache()
+    for _, line in ipairs(AIModule.Controller():formationStatus(ship)) do
+        aiSay('    ' .. line)
+    end
 end
 
 -- "ai attack", "ai flee north", "ai escort Shuttle" ... typed in a ship's description
@@ -6215,14 +6436,18 @@ end
 
 EventSub.Register('onLoad', init_event_check)
 
--- This is called each frame
+-- This is called every 0.2 s
 function event_check()
-    -- If description is not blank, try processing it
+    -- Run a ship's description, a line at a time, once Enter ends each line (see XW_cmd.Box)
     for k, obj in pairs(getObjectsWithTag('Ship')) do
-        if obj ~= nil and obj.getDescription() ~= '' then
+        local line = obj ~= nil and XW_cmd.CheckDescription(obj) or nil
+        if line ~= nil then
+            local text = obj.getDescription()
             Wait.frames(
                 function()
-                    XW_cmd.Process(obj, obj.getDescription())
+                    if obj ~= nil then
+                        XW_cmd.RunBoxLine(obj, line, text)
+                    end
                 end
                 , 1) -- Waiting a frame to allow Animated Ships to pick up command
         end
@@ -6242,6 +6467,7 @@ end
 
 -- When something is destroyed, it is called as an argument here (with 1 more frame to live)
 function onObjectDestroyed(dying_object)
+    XW_cmd.Box[dying_object.getGUID()] = nil
     -- Handle history delete and emergency restore saving
     MoveModule.onObjectDestroyed(dying_object)
     -- Handle killing rulers

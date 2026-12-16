@@ -416,8 +416,136 @@ function TestCloudEdges:test_the_measured_flat_side_goes_against_the_mat_edge()
     lu.assertTrue(n >= 3)
 end
 
+-- The Imperial Pilot deck on the table: one card per ship type for the whole mission
+
+local TestPilotDeck = {}
+
+local TABLE_CARDS = Pieces.IMPERIAL_PILOT_DECK.cards
+
+local function pilotById(id)
+    for _, p in ipairs(Data.pilotDeck) do
+        if p.id == id then return p end
+    end
+    return nil
+end
+
+function TestPilotDeck:test_every_card_of_the_deck_is_one_of_the_engines_pilots()
+    local perType = {}
+    local ids = {}
+    for _, c in ipairs(TABLE_CARDS) do
+        local p = pilotById(c.pilot)
+        lu.assertNotNil(p, c.pilot)
+        lu.assertNil(ids[c.id], "card " .. c.id .. " twice")
+        ids[c.id] = true
+        perType[p.card] = (perType[p.card] or 0) + 1
+    end
+    lu.assertEquals(24, #TABLE_CARDS)
+    lu.assertEquals({
+        ["lambda"] = 4, ["tie-advanced"] = 4, ["tie-bomber"] = 4,
+        ["tie-defender"] = 4, ["tie-interceptor"] = 4, ["tie-phantom"] = 4,
+    }, perType)
+end
+
+function TestPilotDeck:test_a_type_the_deck_has_draws_only_its_cards()
+    local deck = Squads.newDeck(Data, nil, TABLE_CARDS)
+    local inDeck = {}
+    for _, c in ipairs(TABLE_CARDS) do inDeck[c.id] = c.pilot end
+    -- every Interceptor in the deck is one of the table's cards, and the one it has twice comes up twice
+    local interceptors = Squads.pilotsFor(deck, "tie-interceptor")
+    lu.assertEquals(4, #interceptors)
+    for _, p in ipairs(interceptors) do lu.assertEquals(inDeck[p.cardId], p.id) end
+    local lambdas = {}
+    for _, p in ipairs(Squads.pilotsFor(deck, "lambda")) do lambdas[#lambdas + 1] = p.id end
+    table.sort(lambdas)
+    lu.assertEquals({
+        "t-4a-lambda-class-shuttle-p12-1", "t-4a-lambda-class-shuttle-p12-2",
+        "t-4a-lambda-class-shuttle-p12-3", "t-4a-lambda-class-shuttle-p12-3",
+    }, lambdas)
+    -- a type it has none of draws from the engine's cards
+    local vt49 = Squads.pilotsFor(deck, "vt-49")
+    lu.assertEquals(3, #vt49)
+    for _, p in ipairs(vt49) do lu.assertNil(p.cardId) end
+end
+
+--- Every carded ship of a plan by type: { [card] = { ships } }
+local function byType(plan)
+    local out = {}
+    for _, sq in ipairs(plan.squads) do
+        for _, s in ipairs(sq.ships) do
+            if s.card ~= "tie-fighter" and not s.noCard then
+                out[s.card] = out[s.card] or {}
+                table.insert(out[s.card], s)
+            end
+        end
+    end
+    return out
+end
+
+function TestPilotDeck:test_each_type_flies_one_card_in_every_squad_of_the_mission()
+    local inDeck = {}
+    for _, c in ipairs(TABLE_CARDS) do inDeck[c.id] = c.pilot end
+    local shared = 0
+    for _, m in ipairs(Data.missions) do
+        for seed = 1, 8 do
+            local plan = MissionPlan.new(Data, m.id, { players = 6, rebelInit = 5, seed = seed, tableCards = TABLE_CARDS })
+            for card, ships in pairs(byType(plan)) do
+                local first = ships[1]
+                local squads = {}
+                for _, s in ipairs(ships) do
+                    lu.assertEquals(first.pilot, s.pilot, m.id .. " " .. card)
+                    lu.assertEquals(first.pilotCardId, s.pilotCardId, m.id .. " " .. card)
+                    squads[s.squad] = true
+                end
+                local n = 0
+                for _ in pairs(squads) do n = n + 1 end
+                if n > 1 then shared = shared + 1 end
+                -- the plan keeps it, and a type the deck has flies one of its cards
+                lu.assertEquals({ pilot = first.pilot, cardId = first.pilotCardId }, plan.typeCards[card])
+                if card == "vt-49" or card == "tie-advanced-v1" then
+                    lu.assertNil(first.pilotCardId)
+                else
+                    lu.assertEquals(inDeck[first.pilotCardId], first.pilot, m.id .. " " .. card)
+                end
+            end
+        end
+    end
+    -- types in more than one squad came up
+    lu.assertTrue(shared > 20)
+end
+
+function TestPilotDeck:test_the_card_is_random()
+    local seen = {}
+    for seed = 1, 40 do
+        local plan = MissionPlan.new(Data, "pride-empire", { players = 4, rebelInit = 3, seed = seed, tableCards = TABLE_CARDS })
+        seen[plan.typeCards["tie-defender"].cardId] = true
+    end
+    local n = 0
+    for _ in pairs(seen) do n = n + 1 end
+    lu.assertEquals(4, n)
+end
+
+function TestPilotDeck:test_a_squad_added_in_play_flies_the_missions_card()
+    local plan = MissionPlan.new(Data, "cloak-dagger", { players = 4, rebelInit = 3, seed = 3, tableCards = TABLE_CARDS })
+    local phantom = plan.typeCards["tie-phantom"]
+    lu.assertNotNil(phantom)
+    local squad = MissionPlan.addSquad(plan, Data, { name = "Docking Port", card = "tie-phantom", arrival = 2, at = { x = 0, y = 0, h = 0 } })
+    lu.assertEquals(phantom.pilot, squad.ships[1].pilot)
+    lu.assertEquals(phantom.cardId, squad.ships[1].pilotCardId)
+end
+
+function TestPilotDeck:test_without_the_deck_ships_fly_the_engines_cards()
+    local plan = MissionPlan.new(Data, "pride-empire", { players = 4, rebelInit = 3, seed = 5 })
+    local defenders = byType(plan)["tie-defender"]
+    lu.assertTrue(#defenders > 1)
+    for _, s in ipairs(defenders) do
+        lu.assertNil(s.pilotCardId)
+        lu.assertEquals(defenders[1].pilot, s.pilot)
+    end
+end
+
 
 return {
+    TestPilotDeck = TestPilotDeck,
     TestMissionData = TestMissionData,
     TestMissionSquads = TestMissionSquads,
     TestMissionObstacles = TestMissionObstacles,

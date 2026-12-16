@@ -30,30 +30,30 @@ function initContextMenu()
                 if type == 'fixed' then
                     for _, fixedarc in pairs(arc.type or {}) do
                         self.addContextMenuItem("FireArc - " .. Global.getTable('arcNames')[fixedarc],
-                            function(argument) self.setDescription(Global.getTable('arcToCmnd')[fixedarc]) end, false)
+                            function(argument) self.setDescription(Global.getTable('arcToCmnd')[fixedarc] .. "\n") end, false)
                     end
                 elseif type == 'turret' then
                     for mount, turret in pairs(arc) do
                         local idx = Global.getTable('mountToIndex')[mount]
                         self.addContextMenuItem("FireArc - " .. turret.name,
-                            function(argument) self.setDescription('turret' .. idx) end, false)
+                            function(argument) self.setDescription('turret' .. idx .. "\n") end, false)
                     end
                     for mount, turret in pairs(arc) do
                         local idx = Global.getTable('mountToIndex')[mount]
                         if (turret.type[1] == 'doubleturret') or (#turret.type == 2) then
                             self.addContextMenuItem("Rot - " .. turret.name,
-                                function(argument) self.setDescription('rot' .. idx) end, false)
+                                function(argument) self.setDescription('rot' .. idx .. "\n") end, false)
                         else
                             self.addContextMenuItem("Rot L - " .. turret.name,
-                                function(argument) self.setDescription('rotl' .. idx) end, false)
+                                function(argument) self.setDescription('rotl' .. idx .. "\n") end, false)
                             self.addContextMenuItem("Rot R - " .. turret.name,
-                                function(argument) self.setDescription('rotr' .. idx) end, false)
+                                function(argument) self.setDescription('rotr' .. idx .. "\n") end, false)
                         end
                     end
                 elseif type == 'weapon' then
                     for idx, weapon in pairs(arc) do
                         self.addContextMenuItem("FireArc - " .. weapon.name,
-                            function(argument) self.setDescription('weapon' .. tostring(idx)) end, false)
+                            function(argument) self.setDescription('weapon' .. tostring(idx) .. "\n") end, false)
                     end
                 end
             end
@@ -76,6 +76,9 @@ function initContextMenu()
                     false)
                 self.addContextMenuItem("AI hit by Rebel",
                     function(argument) Global.call("AIBreakFormation", { ['ship'] = self }) end,
+                    false)
+                self.addContextMenuItem("AI rejoin formation",
+                    function(argument) Global.call("AIRejoinFormation", { ['ship'] = self }) end,
                     false)
             end
             addMissionMenu()

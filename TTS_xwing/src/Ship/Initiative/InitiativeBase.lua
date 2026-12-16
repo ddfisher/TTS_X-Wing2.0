@@ -15,7 +15,7 @@ function onDrop(player_color)
         local player_name = Players.getPlayerName(player_color)
 
         local initValue = string.match(self.getName(), ".*(%d)")
-        ship.setDescription("init" .. initValue)
+        ship.setDescription("init" .. initValue .. "\n")
 
         local message = ""
         local orange = Color.Orange:toHex()

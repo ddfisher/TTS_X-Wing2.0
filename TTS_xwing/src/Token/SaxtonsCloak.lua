@@ -986,7 +986,7 @@ end
 
 -- Undo move, if undid all back to decloak buttons
 function performUndo()
-    assignedShip.setDescription('q')
+    assignedShip.setDescription("q\n")
     undoToBackCount = undoToBackCount - 1
     if undoToBackCount <= 0 then
         spawnDecloakButtons()

@@ -1030,7 +1030,12 @@ function TTS.api()
     }
     api.UI = world.globalUI
     api.Turns = { enable = false, turn_color = "White" }
-    api.Time = { time = function() return world.frame / TTS.FPS end }
+    -- Time.time is a number in TTS (seconds since the game started), read here from the frame clock
+    api.Time = setmetatable({}, {
+        __index = function(_, key)
+            if key == "time" then return world.frame / TTS.FPS end
+        end,
+    })
     api.os = os
     -- TTS objects are userdata
     api.type = function(v)

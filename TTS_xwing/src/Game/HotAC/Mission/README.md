@@ -23,6 +23,28 @@ are read there. The chat gets only the mission's title, each squad as it arrives
 its HOTAC pilot card's Initiative and abilities) and the rounds the reinforcements arrive, in short lines. The panel says what a setup is doing while it
 runs. The plan is saved with the game.
 
+## Imperial Pilot cards
+
+Each ship type flies one Imperial Pilot card for the whole mission: the first squad with that type
+draws it, and every other squad of that type, Elite or not, flies the same card. (The Campaign Book,
+p30, draws one per type per squad; this is the playgroup's rule.) TIE/ln Fighters are Academy Pilots
+with no card, and squads whose rules say so still draw none.
+
+The card is drawn at random from the Imperial Pilot deck in Shaun Tiernan's HotAC bag, found by its
+cards' back (`Pieces.IMPERIAL_PILOT_DECK`). When the type's first squad arrives, a new card with that
+card's picture is put out face up under the type's AI sheet. Its Initiative and abilities set the ships'.
+(It's a new card rather than a copy of the deck's card data: in the save, each card's own CustomDeck
+key doesn't match its CardID, so a copy came out blank. The picture comes from the deck's CustomDeck
+entry for the card's CardID, whose keys TTS can give Lua as numbers or strings.)
+
+The deck's 24 cards have no names, so `Pieces.IMPERIAL_PILOT_DECK.cards` says which of the engine's
+pilots each one is, by its CardID. That list was read off the cards' pictures. The deck has 4 cards
+each of the TIE Interceptor, TIE Bomber, TIE Advanced, TIE Defender, TIE Phantom and Lambda Shuttle.
+Its Lambda Shuttle cards are the engine's p12-1, p12-2 and p12-3 twice (Fleet Officer: there's no
+Weapons Engineer card), so Fleet Officer comes up half the time. It has no cards for the VT-49 Decimator or the TIE Advanced v1, so those draw from the engine's list,
+and no card comes out for them. If the deck can't be found, every type draws from the engine's list,
+no cards come out, and the chat says so.
+
 ## Scans and draws
 
 Four missions draw number tokens from a bag (`MissionDraws.lua`, a port of the engine's mission
@@ -82,7 +104,7 @@ know about (`RANDOM_SETUPS`, `SCRIPTED_SQUADS` in the generator).
   edge, about 9 mm inside the engine's 914.4 mm board (`Board.MAT_INSET`).
 - Imperial ships are spawned as generic X-Wing pilots of their type (`Pieces.IMPERIAL_PILOTS`),
   with the Initiative, extra shields and hull their HOTAC pilot card gives them, through
-  the Data Pad's spawn list (`buildSpawnList`) and the Spawner, with no pilot card or
+  the Data Pad's spawn list (`buildSpawnList`) and the Spawner, with no X-Wing pilot card or
   dial, with no colour marks on their bases, and locked once in place. They're marked as
   set up (`finished_setup`, which placing a dial does for a player's ship), so their own
   right-click menu keeps the AI items when the ship rebuilds it. Typing `setup` in any
