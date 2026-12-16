@@ -3,8 +3,6 @@ require("TTS_Lib.Util.Math")
 require("TTS_Lib.Util.Table")
 require("TTS_Lib.Util.String")
 
-local customizer_script = require("Ship.ShipCustomizer")
-
 __XW_Ship = true
 interactable = false
 isHiding = false
@@ -561,45 +559,11 @@ function TogglePeg()
     Wait.frames(function() DisableAttachedColliders() end, 2)
 end
 
+-- Global puts the customizer down. This script must never set another object's script itself: the
+-- Spawner copies this base for every ship, and TTS 2.0 stops a script that copies an object whose code
+-- could set scripts (see Ship/CustomizerSpawn.lua).
 function SpawnCustomizer()
-    local sizemod = { small = 1.0, medium = 0.75, large = 0.5, huge = 0.25 }
-    local data = self.getTable('Data')
-    local scaleMod = sizemod[data.Size] or 1.0
-    local customizer = nil
-    customizer = spawnObject({
-        type         = "Custom_Model",
-        position     = self.getPosition() - self.getTransformRight() * 3.5,
-        rotation     = self.getRotation(),
-        scale        = self.getScale() * scaleMod,
-        sound        = false,
-        snap_to_grid = false,
-    })
-    local texture_url = data.textures[data.texture]
-    customizer.setCustomObject({
-        type = 0,
-        material = 3,
-        mesh = data.mesh or
-            'https://raw.githubusercontent.com/JohnnyCheese/TTS_X-Wing2.0/master/assets/models/minisculebox.obj',
-        diffuse = texture_url,
-    })
-    local configs = {}
-    if data.Config then
-        for _, config in pairs(data.Config.States) do
-            table.insert(configs, config.Model)
-        end
-    end
-    local tint = Color.White
-    for _, attachment in pairs(self.getAttachments()) do
-        if attachment.name == "Config" or attachment.name == "Ship" then
-            part = self.removeAttachment(attachment.index)
-            tint = part.getColorTint()
-            self.addAttachment(part)
-            break
-        end
-    end
-    customizer.setColorTint(tint)
-    customizer.setTable("Configs", configs)
-    customizer.setLuaScript(customizer_script)
+    Global.call("SpawnShipCustomizer", { ship = self })
 end
 
 function SetInitiative(args)

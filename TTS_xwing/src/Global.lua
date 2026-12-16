@@ -151,6 +151,15 @@ local ShipProxyModule = require("Ship.ShipProxy")
 -- Ship verification
 local ShipVerification = require("Ship.ShipVerification")
 
+-- Ship customizer: a ship's "Spawn Customizer" menu item asks Global to put one down, so the ship's
+-- own script never sets scripts (see Ship/CustomizerSpawn.lua)
+local CustomizerSpawn = require("Ship.CustomizerSpawn")
+function SpawnShipCustomizer(args)
+    if args and args.ship and not args.ship.isDestroyed() then
+        CustomizerSpawn.spawn(args.ship)
+    end
+end
+
 -- ContextGui
 local ContextGui = require("Player.ContextGui")
 
